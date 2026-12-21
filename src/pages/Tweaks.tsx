@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 
 import { api, resolve, type Source, type Tweak } from "@/lib/api";
+import { formatTime } from "@/lib/format";
 import { displayValue } from "@/lib/values";
 import { cn } from "@/lib/cn";
 import { useApp } from "@/store/app";
@@ -14,15 +15,33 @@ import { PageTitle } from "@/components/ui/PageTitle";
 
 type Filter = "all" | "recommended" | Source | "active";
 
-// Sample "helped on PCs like yours" numbers until the community stats exist.
-const HELPED: Record<string, string> = {
-  "grass-distance": "78% · +9",
-  "gc-buffer": "64% · +6",
-  "power-plan": "52% · +4",
-  "motion-blur": "35% · +2",
-  "fullscreen-opt": "41% · +2",
-  "game-mode": "22% · +1",
-};
+interface Measured {
+  avg: number;
+  low: number;
+  at: number;
+}
+
+/** What auto-optimize last measured for each tweak on this PC, in percent. */
+function useMeasured(): Record<string, Measured> {
+  const { data } = useQuery({ queryKey: ["optimizeReports"], queryFn: api.listOptimizeReports });
+  return useMemo(() => {
+    const out: Record<string, Measured> = {};
+    // Reports are newest first, so the first result for a tweak wins.
+    for (const r of data ?? []) {
+      for (const { candidate, before, after } of r.steps) {
+        if (candidate.kind.kind !== "tweak" || !before || !after || out[candidate.kind.id]) continue;
+        const pct = (a: number, b: number) => (b > 0 ? ((a - b) / b) * 100 : 0);
+        out[candidate.kind.id] = { avg: pct(after.avgFps, before.avgFps), low: pct(after.low1Fps, before.low1Fps), at: r.startedAt };
+      }
+    }
+    return out;
+  }, [data]);
+}
+
+function signed(n: number): string {
+  const s = Math.abs(n).toFixed(1);
+  return s === "0.0" ? s : n > 0 ? `+${s}` : `−${s}`;
+}
 
 export function Tweaks() {
   const { t } = useTranslation();
@@ -30,6 +49,7 @@ export function Tweaks() {
   const notify = useApp((s) => s.notify);
   const tweaks = useQuery({ queryKey: ["tweaks"], queryFn: api.listTweaks });
   const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
+  const measured = useMeasured();
   const [filter, setFilter] = useState<Filter>("all");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -107,6 +127,7 @@ export function Tweaks() {
             <TweakRow
               key={tw.id}
               tweak={tw}
+              measured={measured[tw.id]}
               active={activeIds.has(tw.id)}
               checked={checked.has(tw.id)}
               selected={selected?.id === tw.id}
@@ -119,6 +140,7 @@ export function Tweaks() {
         {selected && (
           <SidePanel
             tweak={selected}
+            measured={measured[selected.id]}
             pending={checked.size || (activeIds.has(selected.id) ? 0 : 1)}
             busy={apply.isPending}
             onApply={() => apply.mutate(checked.size ? [...checked] : [selected.id])}
@@ -129,10 +151,10 @@ export function Tweaks() {
   );
 }
 
-function TweakRow(props: { tweak: Tweak; active: boolean; checked: boolean; selected: boolean; onToggle: () => void; onSelect: () => void }) {
+function TweakRow(props: { tweak: Tweak; measured?: Measured; active: boolean; checked: boolean; selected: boolean; onToggle: () => void; onSelect: () => void }) {
   const { t } = useTranslation();
-  const { tweak, active, checked, selected } = props;
-  const helped = !tweak.affectsFps ? t("tweaks.noFpsEffect") : (HELPED[tweak.id] ?? t("tweaks.varies"));
+  const { tweak, measured, active, checked, selected } = props;
+  const helped = !tweak.affectsFps ? t("tweaks.noFpsEffect") : measured ? `${signed(measured.avg)}%` : t("tweaks.notTested");
   return (
     <div
       className={cn(
@@ -157,14 +179,14 @@ function TweakRow(props: { tweak: Tweak; active: boolean; checked: boolean; sele
       <span>
         <Chip tone="outline">{t(`tweaks.source.${tweak.source}`)}</Chip>
       </span>
-      <span className={cn("tabular pr-3 text-right text-xs", HELPED[tweak.id] ? "text-good" : "text-fg-muted")}>{helped}</span>
+      <span className={cn("tabular pr-3 text-right text-xs", measured && measured.avg > 0.05 ? "text-good" : "text-fg-muted")}>{helped}</span>
     </div>
   );
 }
 
-function SidePanel(props: { tweak: Tweak; pending: number; busy: boolean; onApply: () => void }) {
-  const { t } = useTranslation();
-  const { tweak } = props;
+function SidePanel(props: { tweak: Tweak; measured?: Measured; pending: number; busy: boolean; onApply: () => void }) {
+  const { t, i18n } = useTranslation();
+  const { tweak, measured } = props;
   const a = tweak.action;
   const targetLabel =
     a.kind === "configValue" ? t("tweaks.target.configValue") : a.kind === "launchOption" ? t("tweaks.target.launchOption") : t("tweaks.target.windows");
@@ -208,9 +230,15 @@ function SidePanel(props: { tweak: Tweak; pending: number; busy: boolean; onAppl
       </div>
       <div className="rounded-lg border border-line p-3">
         <div className="text-xs text-fg-muted">
-          {t("tweaks.measured")} · {t("common.sampleData")}
+          {t("tweaks.measured")}
         </div>
-        <p className="mb-0 mt-1 text-[13px]">{t("tweaks.measuredBody")}</p>
+        <p className="mb-0 mt-1 text-[13px]">
+          {measured
+            ? t("tweaks.measuredBody", { avg: signed(measured.avg), low: signed(measured.low), time: formatTime(measured.at, i18n.language) })
+            : tweak.affectsFps
+              ? t("tweaks.notMeasured")
+              : t("tweaks.noFpsEffect")}
+        </p>
       </div>
       {current.isError && <p className="m-0 text-xs text-bad">{String(current.error)}</p>}
       {steamWarning && <p className="m-0 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{t("tweaks.closeSteam")}</p>}

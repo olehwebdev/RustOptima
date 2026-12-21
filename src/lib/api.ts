@@ -30,6 +30,19 @@ export interface Change {
   after: string;
   appliedAt: number;
   status: "active" | "undone";
+  /** Being tested by auto-optimize. */
+  trial: boolean;
+}
+
+/** Result of undoing several changes: one failure doesn't stop the rest. */
+export interface UndoReport {
+  undone: Change[];
+  failed: { change: Change; error: string }[];
+}
+
+export interface StartupNotice {
+  interrupted: UndoReport;
+  damagedHistory: string | null;
 }
 
 export interface SystemInfo {
@@ -120,7 +133,7 @@ export interface Settings {
 
 // Auto-optimize. Mirrors crates/optima-core/src/optimize.rs.
 export type OptimizeMode = "quick" | "deep";
-export type CandidateKind = { kind: "tweak"; id: string } | { kind: "graphics"; id: string; value: string };
+export type CandidateKind = { kind: "tweak"; id: string } | { kind: "graphics"; id: string; value: string } | { kind: "graphicsGroup"; id: GraphicsGroup; items: { id: string; value: string }[] };
 export interface Candidate {
   kind: CandidateKind;
   live: boolean;
@@ -142,7 +155,7 @@ export interface Step {
   changeIds: number[];
   error: string | null;
 }
-export type Outcome = "completed" | "timeUp" | "stopped" | "hardStop" | "failed";
+export type Outcome = "completed" | "capReached" | "timeUp" | "stopped" | "hardStop" | "notConfirmed" | "failed";
 export type Prompt = "getInPosition" | "backInPosition" | "recording" | "closing" | "closeGame" | "launching" | "working";
 export interface OptimizeSummary {
   id: string;
@@ -152,6 +165,11 @@ export interface OptimizeSummary {
   outcome: Outcome;
   baseline: Sample | null;
   noise: Noise | null;
+  /** The fields below are missing in reports from older versions. */
+  restartNoise?: Noise | null;
+  fpsCap?: number | null;
+  /** Rejected changes that are still applied, by history id. */
+  notUndone?: number[];
   result: Sample | null;
   steps: Step[];
   error: string | null;
@@ -162,6 +180,7 @@ export interface OptimizeStatus {
   prompt: Prompt | null;
   candidate: Candidate | null;
   candidates: number;
+  /** Both 0 until the player is in position. */
   startedAt: number;
   deadline: number;
   summary: OptimizeSummary | null;
@@ -180,7 +199,8 @@ export const api = {
   tweakCurrentValue: (id: string) => call<string | null>("tweak_current_value", { id }),
   applyTweak: (id: string) => call<Change | null>("apply_tweak", { id }),
   undoChange: (id: number) => call<Change>("undo_change", { id }),
-  undoAll: () => call<Change[]>("undo_all"),
+  undoAll: () => call<UndoReport>("undo_all"),
+  startupNotice: () => call<StartupNotice>("startup_notice"),
   listHistory: () => call<Change[]>("list_history"),
   graphicsCatalog: () => call<GraphicsSetting[]>("graphics_catalog"),
   /** Current client.cfg values by setting id; settings missing from the file are left out. */
@@ -396,6 +416,7 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
         after: value,
         appliedAt: Math.floor(Date.now() / 1000),
         status: "active",
+        trial: false,
       };
       mockConfig[slot] = value;
       mockHistory.push(change);
@@ -415,8 +436,10 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
     case "undo_all": {
       const undone = [...mockHistory].reverse().filter((c) => c.status === "active");
       for (const c of undone) await mock("undo_change", { id: c.id });
-      return undone;
+      return { undone, failed: [] } satisfies UndoReport;
     }
+    case "startup_notice":
+      return { interrupted: { undone: [], failed: [] }, damagedHistory: null } satisfies StartupNotice;
     case "graphics_catalog":
       return MOCK_GRAPHICS;
     case "graphics_values":
@@ -437,6 +460,7 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
           after: v,
           appliedAt: Math.floor(Date.now() / 1000),
           status: "active",
+          trial: false,
         };
         mockGraphics[s.key] = v;
         mockHistory.push(change);
@@ -473,8 +497,21 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
 const MOCK_CANDIDATES: [Candidate, Sample | null][] = [
   [{ kind: { kind: "tweak", id: "power-plan" }, live: true }, { avgFps: 120.1, low1Fps: 72.4 }],
   [{ kind: { kind: "tweak", id: "game-mode" }, live: true }, null],
-  [{ kind: { kind: "graphics", id: "tree-quality", value: "100" }, live: false }, { avgFps: 129.6, low1Fps: 80.9 }],
-  [{ kind: { kind: "graphics", id: "shadow-quality", value: "1" }, live: false }, { avgFps: 137.2, low1Fps: 86.3 }],
+  [
+    {
+      kind: {
+        kind: "graphicsGroup",
+        id: "shadows",
+        items: [
+          { id: "shadow-quality", value: "1" },
+          { id: "shadow-lights", value: "0" },
+        ],
+      },
+      live: false,
+    },
+    { avgFps: 129.6, low1Fps: 80.9 },
+  ],
+  [{ kind: { kind: "graphics", id: "tree-quality", value: "50" }, live: false }, { avgFps: 137.2, low1Fps: 86.3 }],
   [{ kind: { kind: "graphics", id: "lod-bias", value: "1" }, live: false }, { avgFps: 135.8, low1Fps: 79.1 }],
   [{ kind: { kind: "graphics", id: "grass-quality", value: "0" }, live: false }, { avgFps: 141.0, low1Fps: 88.0 }],
   [{ kind: { kind: "tweak", id: "motion-blur" }, live: false }, { avgFps: 141.5, low1Fps: 88.4 }],
@@ -493,7 +530,7 @@ const mockOptimizer = {
     const now = Math.floor(Date.now() / 1000);
     const budget = mode === "quick" ? 900 : 2700;
     const summary: OptimizeSummary = { id: String(now), mode, startedAt: now, endedAt: now, outcome: "completed", baseline: null, noise: null, result: null, steps: [], error: null };
-    const st: OptimizeStatus = { running: true, mode, prompt: "getInPosition", candidate: null, candidates: MOCK_CANDIDATES.length, startedAt: now, deadline: now + budget, summary, error: null };
+    const st: OptimizeStatus = { running: true, mode, prompt: "getInPosition", candidate: null, candidates: MOCK_CANDIDATES.length, startedAt: 0, deadline: 0, summary, error: null };
     this.current = st;
     this.ready = false;
     this.stopRequested = false;
@@ -502,10 +539,16 @@ const mockOptimizer = {
     const set = (prompt: Prompt, candidate: Candidate | null = null) => () => ((st.prompt = prompt), (st.candidate = candidate), true);
     const q: (() => boolean)[] = [
       waitReady,
+      () => {
+        st.startedAt = Math.floor(Date.now() / 1000);
+        st.deadline = st.startedAt + budget;
+        return true;
+      },
       set("recording"),
       () => {
         summary.baseline = { avgFps: 118.4, low1Fps: 71.2 };
-        summary.noise = { avgPct: 2.0, lowPct: 3.4 };
+        summary.noise = { avgPct: 3.0, lowPct: 5.4 };
+        summary.restartNoise = { avgPct: 5.0, lowPct: 8.0 };
         return true;
       },
     ];
@@ -520,14 +563,15 @@ const mockOptimizer = {
       q.push(set("recording", c), () => {
         const avg = (after.avgFps - reference.avgFps) / reference.avgFps;
         const low = (after.low1Fps - reference.low1Fps) / reference.low1Fps;
-        const verdict: Verdict = avg < -0.02 || low < -0.034 ? "worse" : avg > 0.02 || low > 0.034 ? "kept" : "withinNoise";
+        const [a, b] = c.live ? [0.03, 0.054] : [0.05, 0.08];
+        const verdict: Verdict = avg < -a || low < -b ? "worse" : avg > a || low > b ? "kept" : "withinNoise";
         summary.steps.push({ candidate: c, verdict, before: reference, after, changeIds: [], error: null });
         if (verdict === "kept") reference = after;
         return true;
       });
     }
     q.push(set("recording"), () => {
-      summary.result = { avgFps: 140.6, low1Fps: 87.5 };
+      summary.result = { avgFps: 136.6, low1Fps: 85.9 };
       return this.finish("completed");
     });
     this.queue = q;

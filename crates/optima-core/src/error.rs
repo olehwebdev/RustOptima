@@ -28,6 +28,12 @@ pub enum Error {
         expected: String,
         found: Option<String>,
     },
+    #[error("auto-optimize or a benchmark is running; wait for it to finish or stop it first")]
+    Busy,
+    #[error("Rust was in the background for most of the recording")]
+    NotFocused,
+    #[error("FPS is held at {0:.0}, so a gain can't be measured; raise or remove the FPS limit and turn off V-Sync")]
+    FpsCapped(f64),
     #[error("stopped")]
     Cancelled,
     #[error(transparent)]

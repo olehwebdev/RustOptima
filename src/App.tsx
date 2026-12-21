@@ -4,6 +4,7 @@ import { inDesktopApp } from "@/lib/api";
 import { useApp, type Page } from "@/store/app";
 import { Header } from "@/components/layout/Header";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { StartupNotice } from "@/components/StartupNotice";
 import { Toast } from "@/components/Toast";
 import { UpgradeDialog } from "@/components/UpgradeDialog";
 import { Benchmark } from "@/pages/Benchmark";
@@ -70,6 +71,7 @@ export function App() {
         {!inDesktopApp && (
           <div className="border-b border-line bg-input px-6 py-1.5 text-xs text-fg-muted">{t("errors.browserPreview")}</div>
         )}
+        <StartupNotice />
         <div className="min-h-0 grow overflow-y-auto px-6 py-[22px]">
           <PageView page={page} />
         </div>

@@ -4,7 +4,6 @@
     "plan": "Free plan · 1 PC"
   },
   "common": {
-    "sampleData": "sample data",
     "fps": "fps",
     "pro": "PRO",
     "off": "OFF",
@@ -46,7 +45,6 @@
   },
   "overview": {
     "greeting": "Good evening",
-    "subtitle": "Your PC is ready. 3 suggestions are waiting, and the last benchmark ran 2 hours ago.",
     "range": "Range",
     "lastRun": "Last run",
     "days30": "30 days",
@@ -57,22 +55,12 @@
     "activeChanges": "Active changes",
     "undoable": "undoable",
     "allSnapshotted": "all snapshotted",
-    "vsInstall": "▲ {{n}} vs install",
-    "xmpOff": "XMP off",
     "fpsOverTime": "FPS over time",
     "fpsOverTimeNote": "Every benchmark on this PC",
-    "average": "Average",
-    "stutters": "Stutters",
     "doNext": "Do next",
-    "doNextNote": "Ranked by expected gain on your PC",
+    "doNextNote": "From your PC scan and benchmarks",
     "items": "{{count}} items",
-    "todoXmp": "Turn on XMP in BIOS",
-    "todoTweaks": "Review 3 recommended tweaks",
     "todoOptimize": "Run Auto-optimize, 15 min",
-    "todoOverlays": "Close 3 overlay apps",
-    "guide": "GUIDE",
-    "high": "HIGH",
-    "done": "DONE",
     "recentChanges": "Recent changes",
     "viewHistory": "View history →",
     "noChanges": "No changes yet. Applied tweaks show up here with a one-click undo.",
@@ -82,25 +70,33 @@
     "memory": "Memory",
     "os": "Windows",
     "unknown": "Not detected yet",
-    "cores": "{{n}} threads"
+    "cores": "{{n}} threads",
+    "subtitleNone": "No benchmark yet. Record one to see your FPS here.",
+    "subtitleLast": "Last benchmark: {{time}}.",
+    "todoBenchmark": "Record a first benchmark",
+    "todoApps": "Close apps that overlay or record: {{apps}}",
+    "noRuns": "No benchmark yet",
+    "needTwo": "Two benchmarks in this period draw a chart here.",
+    "allDone": "Nothing to do right now.",
+    "todoTweaks_one": "Review {{count}} recommended tweak",
+    "todoTweaks_other": "Review {{count}} recommended tweaks"
   },
   "tweaks": {
     "title": "Tweaks",
-    "subtitle": "Each tweak shows what it edits and how often it helped on PCs like yours.",
+    "subtitle": "Each tweak shows what it edits and what it did when Auto-optimize tested it on this PC.",
     "all": "All",
     "recommended": "Recommended",
     "active": "Active",
     "on": "On",
     "tweak": "Tweak",
     "edits": "Edits",
-    "helped": "Helped · median",
+    "helped": "Measured here",
     "noFpsEffect": "no FPS effect",
-    "varies": "varies",
     "selected": "Selected",
     "change": "Change",
     "notSet": "not set",
-    "measured": "Measured on 4,210 PCs",
-    "measuredBody": "Raised 1% lows on 78% of PCs, median +9 FPS. Biggest gains on 8 GB GPUs.",
+    "measured": "Measured on this PC",
+    "measuredBody": "Average FPS {{avg}}%, 1% low {{low}}%, tested {{time}}.",
     "pending": "Changes pending: {{count}} · snapshot first",
     "nothingPending": "Already applied · undo it in History",
     "apply": "Apply",
@@ -168,7 +164,9 @@
       "powerSaver": "Power saver",
       "ultimate": "Ultimate performance",
       "flagOn": "on"
-    }
+    },
+    "notMeasured": "Not tested on this PC yet. Auto-optimize measures some of these tweaks.",
+    "notTested": "not tested"
   },
   "benchmark": {
     "title": "Benchmark report",
@@ -215,7 +213,7 @@
   },
   "optimize": {
     "title": "Auto-optimize",
-    "subtitle": "Tests one change at a time on your PC and keeps only what measurably helps.",
+    "subtitle": "Tests changes on your PC and keeps only what measurably helps.",
     "subtitleRunning": "Stay in the same spot and keep Rust in focus while it records.",
     "mode": "Mode",
     "quick": "Quick, 15 min",
@@ -224,21 +222,22 @@
     "runAgain": "Run again",
     "stop": "Stop",
     "modesTitle": "Quick or deep",
-    "modeQuick": "Quick: 30-second recordings in a 15-minute time box. Enough for the live Windows settings and the biggest graphics settings.",
-    "modeDeep": "Deep: 60-second recordings in a 45-minute time box. Steadier numbers, and time to try every change.",
+    "modeQuick": "Quick: 30-second recordings in a 15-minute time box. Tests graphics settings a group at a time, such as all shadow settings together, so it needs only a few restarts.",
+    "modeDeep": "Deep: 60-second recordings in a 45-minute time box. Tests graphics settings one by one, so you keep only the ones that matter.",
     "howTitle": "How a run works",
     "how": [
       "Join a server and stand somewhere you can return to, such as your base or a quiet spot on the beach. Then press Ctrl+Shift+B.",
-      "Two baseline recordings measure your FPS and how much it varies from run to run.",
-      "Each change is applied, then recorded. It is kept only if average FPS or the 1% low improves by more than that variation; otherwise it is undone.",
+      "Three baseline recordings measure your FPS and how much it varies from run to run. The time box starts here.",
+      "Each change is applied, then recorded. If average FPS or the 1% low improves by clearly more than that variation, it is recorded again to make sure. Otherwise it is undone.",
       "Graphics settings need a restart: the app closes Rust, writes the change and starts Rust again through Steam. Rejoin, go back to your spot and press Ctrl+Shift+B.",
-      "A final recording compares the result with the baseline, and you get a before and after report."
+      "Two final recordings must confirm the gain over the baseline. If they don't, everything is undone."
     ],
     "beforeStartTitle": "Before you start",
     "beforeStart": [
       "Steam is running and signed in.",
       "Windows will ask once for administrator access to record frame times.",
-      "Don't move or turn the camera while it records."
+      "Don't move or turn the camera while it records.",
+      "Remove your FPS limit (fps.limit 0) and turn off V-Sync, or gains can't be measured."
     ],
     "prompts": {
       "getInPosition": {
@@ -279,8 +278,8 @@
     "avgFps": "Average FPS",
     "low1": "1% low",
     "result": "Result",
-    "baseline": "Baseline, 2 recordings",
-    "noiseBand": "noise ±{{avg}}% avg, ±{{low}}% 1% low",
+    "baseline": "Baseline, 3 recordings",
+    "noiseBand": "to keep: over +{{avg}}% avg or +{{low}}% 1% low; after a restart +{{ravg}}% or +{{rlow}}%",
     "measured": "Measured",
     "measuring": "Measuring",
     "verdicts": {
@@ -297,7 +296,7 @@
     "beforeAfter": "Before and after",
     "counts": "{{kept}} kept · {{undone}} undone · {{already}} already set",
     "safetyNet": "Safety net",
-    "safetyNetBody": "Every change is snapshotted. If the final check is worse than your baseline, everything this run changed is undone. Stopping keeps what was already kept and undoes the rest.",
+    "safetyNetBody": "Every change is saved before it is made. If the final check doesn't confirm a gain over your baseline, everything this run changed is undone. Stopping keeps what was already kept and undoes the rest. If the app closes mid-run, the change being tested is undone the next time you open it.",
     "outcomes": {
       "completed": {
         "label": "Done",
@@ -328,11 +327,27 @@
         "title_one": "The run didn't start",
         "title_other": "The run didn't start",
         "body": "Nothing was changed."
+      },
+      "capReached": {
+        "label": "At the limit",
+        "title_one": "{{count}} change kept",
+        "title_other": "{{count}} changes kept",
+        "body": "FPS now reaches the limit of {{fps}}, so further gains can't be measured. Raise the FPS limit to test more."
+      },
+      "notConfirmed": {
+        "label": "Undone",
+        "title_one": "Everything was undone",
+        "title_other": "Everything was undone",
+        "body": "The final recordings didn't confirm a gain over the baseline, so every change from this run was undone."
       }
     },
     "pastRuns": "Past runs",
     "when": "When",
-    "outcome": "Outcome"
+    "outcome": "Outcome",
+    "clockWaits": "The clock starts when you're in position.",
+    "capFailed": "FPS was held at {{fps}}, so a gain can't be measured. Raise or remove the FPS limit, turn off V-Sync, and start again. Nothing was changed.",
+    "notUndone_one": "{{count}} rejected change could not be undone and is still on. Close Rust and undo it in History.",
+    "notUndone_other": "{{count}} rejected changes could not be undone and are still on. Close Rust and undo them in History."
   },
   "history": {
     "title": "History & undo",
@@ -342,7 +357,9 @@
     "target": "Where",
     "before": "Before",
     "after": "After",
-    "empty": "Nothing changed yet."
+    "empty": "Nothing changed yet.",
+    "allUndone": "Everything was undone.",
+    "someFailed": "Undone: {{undone}}. Not undone: {{failed}}. {{message}}"
   },
   "labs": {
     "title": "Labs",
@@ -619,5 +636,11 @@
         "desc": "Sharpens the final image. Nearly free and helps with distant detail, especially with upscaling."
       }
     }
+  },
+  "startup": {
+    "damaged": "The change history file was damaged. The last good copy is in use, and the damaged one was kept at {{path}}.",
+    "undone": "Auto-optimize was interrupted last time. The changes it was testing were undone.",
+    "failed": "Auto-optimize was interrupted last time, and some changes it was testing are still on. Close Rust, then undo them in History.",
+    "dismiss": "Dismiss"
   }
 }

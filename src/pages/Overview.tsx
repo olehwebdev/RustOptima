@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
@@ -9,8 +8,7 @@ import { changeName, SOURCE_BY_TARGET } from "@/lib/values";
 import { useScan } from "@/lib/scan";
 import { mostlyUnfocused, useBenchmarks } from "@/lib/benchmarks";
 import { healthSummary } from "@/pages/System";
-import { fpsHistory, sparkAvg, sparkChanges, sparkHealth, sparkLow } from "@/lib/sample";
-import { useApp } from "@/store/app";
+import { useApp, type Page } from "@/store/app";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { Chip, ProBadge } from "@/components/ui/Chip";
 import { PageTitle } from "@/components/ui/PageTitle";
@@ -22,7 +20,7 @@ import { AreaChart } from "@/components/charts/AreaChart";
 type Range = "last" | "30d" | "all";
 
 export function Overview() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [range, setRange] = useState<Range>("30d");
   const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
   const active = history.data?.filter((c) => c.status === "active").length ?? 0;
@@ -30,20 +28,23 @@ export function Overview() {
   // Runs taken mostly in the background don't describe the PC.
   const runs = (useBenchmarks().data ?? []).filter((r) => !mostlyUnfocused(r));
   const [latest, prev] = runs;
-  // Oldest to newest, for charts; sample data until there are two real runs.
-  const real = runs.length >= 2 ? [...runs].reverse() : null;
-  const delta = (now?: number, before?: number) =>
-    now === undefined ? null : before === undefined ? <Chip>{t("benchmark.first")}</Chip> : (() => {
-      const d = Math.round(now - before);
-      return <Chip tone={d >= 0 ? "good" : "bad"}>{t("benchmark.vsPrev", { arrow: d >= 0 ? "▲" : "▼", n: Math.abs(d) })}</Chip>;
-    })();
+  // Oldest to newest, for charts. "Last run" is the latest against the one before.
+  const since = Date.now() / 1000 - 30 * 86_400;
+  const inRange = range === "last" ? runs.slice(0, 2) : range === "30d" ? runs.filter((r) => r.startedAt >= since) : runs;
+  const series = inRange.length >= 2 ? [...inRange].reverse() : null;
+  const delta = (now?: number, before?: number) => {
+    if (now === undefined) return <Chip>{t("overview.noRuns")}</Chip>;
+    if (before === undefined) return <Chip>{t("benchmark.first")}</Chip>;
+    const d = Math.round(now - before);
+    return <Chip tone={d >= 0 ? "good" : "bad"}>{t("benchmark.vsPrev", { arrow: d >= 0 ? "▲" : "▼", n: Math.abs(d) })}</Chip>;
+  };
   const health = scan.data ? healthSummary(scan.data, t) : null;
 
   return (
     <div className="flex flex-col gap-3.5">
       <PageTitle
         title={t("overview.greeting")}
-        subtitle={t("overview.subtitle")}
+        subtitle={latest ? t("overview.subtitleLast", { time: formatTime(latest.startedAt, i18n.language) }) : t("overview.subtitleNone")}
         actions={
           <Segmented<Range>
             label={t("overview.range")}
@@ -61,23 +62,23 @@ export function Overview() {
       <div className="grid grid-cols-4 gap-3">
         <StatCard
           label={t("overview.avgFps")}
-          value={latest ? Math.round(latest.avgFps) : 118}
+          value={latest ? Math.round(latest.avgFps) : "—"}
           unit={t("common.fps")}
           footer={
             <>
-              {delta(latest?.avgFps, prev?.avgFps) ?? <Chip>{t("common.sampleData")}</Chip>}
-              <Sparkline values={real ? real.map((r) => r.avgFps) : sparkAvg} />
+              {delta(latest?.avgFps, prev?.avgFps)}
+              {series && <Sparkline values={series.map((r) => r.avgFps)} />}
             </>
           }
         />
         <StatCard
           label={t("overview.low1")}
-          value={latest ? Math.round(latest.low1Fps) : 71}
+          value={latest ? Math.round(latest.low1Fps) : "—"}
           unit={t("common.fps")}
           footer={
             <>
-              {delta(latest?.low1Fps, prev?.low1Fps) ?? <Chip>{t("common.sampleData")}</Chip>}
-              <Sparkline values={real ? real.map((r) => r.low1Fps) : sparkLow} />
+              {delta(latest?.low1Fps, prev?.low1Fps)}
+              {series && <Sparkline values={series.map((r) => r.low1Fps)} />}
             </>
           }
         />
@@ -88,7 +89,6 @@ export function Overview() {
           footer={
             <>
               {health ? <Chip tone={health.tone}>{health.text}</Chip> : <Chip>{t("system.scanning")}</Chip>}
-              <Sparkline values={sparkHealth} color="#55555C" />
             </>
           }
         />
@@ -99,7 +99,6 @@ export function Overview() {
           footer={
             <>
               <Chip>{t("overview.allSnapshotted")}</Chip>
-              <Sparkline values={sparkChanges} color="#55555C" />
             </>
           }
         />
@@ -109,16 +108,13 @@ export function Overview() {
         <Card>
           <CardHeader
             title={t("overview.fpsOverTime")}
-            note={real ? t("overview.fpsOverTimeNote") : `${t("overview.fpsOverTimeNote")} · ${t("common.sampleData")}`}
-            aside={
-              <div className="flex gap-4 text-[13px]">
-                <span className="border-b-[1.5px] border-fg pb-1">{t("overview.average")}</span>
-                <span className="text-fg-muted">{t("overview.low1")}</span>
-                <span className="text-fg-muted">{t("overview.stutters")}</span>
-              </div>
-            }
+            note={t("overview.fpsOverTimeNote")}
           />
-          <AreaChart values={real ? real.map((r) => r.avgFps) : fpsHistory} height={196} label={t("overview.fpsOverTime")} />
+          {series ? (
+            <AreaChart values={series.map((r) => r.avgFps)} height={196} label={t("overview.fpsOverTime")} />
+          ) : (
+            <div className="flex h-[196px] items-center justify-center text-[13px] text-fg-muted">{t("overview.needTwo")}</div>
+          )}
         </Card>
         <DoNext />
       </div>
@@ -135,45 +131,45 @@ function DoNext() {
   const { t } = useTranslation();
   const go = useApp((s) => s.go);
   const scan = useScan();
-  const top = scan.data?.checks.find((c) => c.status === "warn") ?? scan.data?.checks.find((c) => c.status === "info");
-  const row = "flex items-center gap-2.5 border-t border-line py-2.5";
-  const box = <span className="size-4 shrink-0 rounded border-[1.5px] border-[#3a3a40]" />;
+  const tweaks = useQuery({ queryKey: ["tweaks"], queryFn: api.listTweaks });
+  const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
+  const benchmarks = useBenchmarks();
+  const optimized = useQuery({ queryKey: ["optimizeReports"], queryFn: api.listOptimizeReports });
+
+  const checks = scan.data?.checks.filter((c) => c.id !== "backgroundApps") ?? [];
+  const top = checks.find((c) => c.status === "warn") ?? checks.find((c) => c.status === "info");
+  const apps = scan.data?.scan.backgroundApps ?? [];
+  const active = new Set(history.data?.filter((c) => c.status === "active").map((c) => c.tweakId));
+  const recommended = tweaks.data?.filter((tw) => tw.recommended && !active.has(tw.id)).length ?? 0;
+
+  const items: { key: string; page: Page; text: string; chip: React.ReactNode }[] = [];
+  if (benchmarks.data?.length === 0) items.push({ key: "benchmark", page: "benchmark", text: t("overview.todoBenchmark"), chip: null });
+  if (top) {
+    items.push({
+      key: "check",
+      page: "system",
+      text: t(`system.checks.${top.id}.title`),
+      chip: <Chip tone={top.status === "warn" ? "bad" : "warn"}>{t(`system.status.${top.status}`).toUpperCase()}</Chip>,
+    });
+  }
+  if (apps.length > 0) items.push({ key: "apps", page: "system", text: t("overview.todoApps", { apps: apps.join(", ") }), chip: null });
+  if (recommended > 0) items.push({ key: "tweaks", page: "tweaks", text: t("overview.todoTweaks", { count: recommended }), chip: null });
+  if (optimized.data?.length === 0) items.push({ key: "optimize", page: "optimize", text: t("overview.todoOptimize"), chip: <ProBadge /> });
+
   return (
     <Card>
-      <CardHeader title={t("overview.doNext")} note={t("overview.doNextNote")} aside={<span className="tabular text-xs text-fg-muted">{t("overview.items", { count: top ? 3 : 2 })}</span>} />
+      <CardHeader title={t("overview.doNext")} note={t("overview.doNextNote")} aside={<span className="tabular text-xs text-fg-muted">{t("overview.items", { count: items.length })}</span>} />
       <div className="flex flex-col">
-        {top && (
-          <div className={row}>
-            {box}
-            <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("system")}>
-              {t(`system.checks.${top.id}.title`)}
+        {items.length === 0 && <div className="border-t border-line py-2.5 text-[13px] text-fg-muted">{t("overview.allDone")}</div>}
+        {items.map((i) => (
+          <div key={i.key} className="flex items-center gap-2.5 border-t border-line py-2.5">
+            <button className="min-w-0 grow cursor-pointer truncate text-left text-sm hover:text-white" title={i.text} onClick={() => go(i.page)}>
+              {i.text}
             </button>
-            <Chip tone="outline">{t("nav.system").toUpperCase()}</Chip>
-            <Chip tone={top.status === "warn" ? "bad" : "warn"}>{t(`system.status.${top.status}`).toUpperCase()}</Chip>
+            {i.chip}
+            <Chip tone="outline">{t(`nav.${i.page}`).toUpperCase()}</Chip>
           </div>
-        )}
-        <div className={row}>
-          {box}
-          <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("tweaks")}>
-            {t("overview.todoTweaks")}
-          </button>
-          <Chip tone="outline">{t("nav.tweaks").toUpperCase()}</Chip>
-          <Chip tone="good">+9 FPS</Chip>
-        </div>
-        <div className={row}>
-          {box}
-          <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("optimize")}>
-            {t("overview.todoOptimize")}
-          </button>
-          <ProBadge />
-        </div>
-        <div className={`${row} text-fg-muted`}>
-          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-[#2c2c31]">
-            <Check size={10} strokeWidth={3} className="text-fg" />
-          </span>
-          <span className="grow text-sm line-through">{t("overview.todoOverlays")}</span>
-          <Chip tone="outline">{t("overview.done")}</Chip>
-        </div>
+        ))}
       </div>
     </Card>
   );

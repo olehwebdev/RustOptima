@@ -36,5 +36,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p optima-core
       - run: pnpm tauri build --no-bundle
+      # After the build, which fetches PresentMon and builds the UI.
+      - run: cargo clippy --workspace --all-targets -- -D warnings

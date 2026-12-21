@@ -29,15 +29,18 @@ const VERDICT_TONE: Record<Verdict, "good" | "bad" | "outline" | "neutral" | "wa
 
 const OUTCOME_TONE: Record<Outcome, "good" | "bad" | "warn" | "neutral"> = {
   completed: "good",
+  capReached: "good",
   timeUp: "good",
   stopped: "neutral",
   hardStop: "bad",
+  notConfirmed: "neutral",
   failed: "warn",
 };
 
 const WAITS_FOR_PLAYER: Prompt[] = ["getInPosition", "backInPosition", "closeGame"];
 
 function candidateName(c: Candidate, t: TFunction): string {
+  if (c.kind.kind === "graphicsGroup") return t(`graphics.groups.${c.kind.id}`);
   return c.kind.kind === "graphics" ? changeName(GRAPHICS_PREFIX + c.kind.id, t) : changeName(c.kind.id, t);
 }
 
@@ -75,6 +78,7 @@ export function Optimize() {
     if (!running && status.data?.summary) {
       void qc.invalidateQueries({ queryKey: ["optimizeReports"] });
       void qc.invalidateQueries({ queryKey: ["history"] });
+      void qc.invalidateQueries({ queryKey: ["graphicsValues"] });
     }
   }, [running, status.data?.summary, qc]);
 
@@ -241,6 +245,13 @@ function Delta({ after, before }: { after: number; before: number }) {
   return <span className={cn("tabular", d > 0.05 ? "text-good" : d < -0.05 ? "text-bad" : "text-fg-muted")}>{signed(d)}%</span>;
 }
 
+/** How much a change has to gain to be kept. */
+function noiseText(summary: OptimizeSummary, t: TFunction): string {
+  const n = summary.noise!;
+  const r = summary.restartNoise ?? n;
+  return t("optimize.noiseBand", { avg: n.avgPct.toFixed(1), low: n.lowPct.toFixed(1), ravg: r.avgPct.toFixed(1), rlow: r.lowPct.toFixed(1) });
+}
+
 function LogCard({ summary, running, current, t }: { summary: OptimizeSummary | null; running: boolean; current: Candidate | null; t: TFunction }) {
   const steps = summary?.steps ?? [];
   const cols = "grid grid-cols-[minmax(0,1fr)_120px_90px_120px]";
@@ -257,9 +268,9 @@ function LogCard({ summary, running, current, t }: { summary: OptimizeSummary | 
         <span className="text-right">{t("optimize.result")}</span>
       </div>
       <div className={cn(cols, "items-center border-t border-line px-[18px] py-2.5 text-sm")}>
-        <span className="truncate">
+        <span className="min-w-0">
           {t("optimize.baseline")}
-          {summary?.noise && <span className="ml-2 text-xs text-fg-muted">{t("optimize.noiseBand", { avg: summary.noise.avgPct.toFixed(1), low: summary.noise.lowPct.toFixed(1) })}</span>}
+          {summary?.noise && <div className="text-xs text-fg-muted">{noiseText(summary, t)}</div>}
         </span>
         <span className="tabular text-right">{summary?.baseline ? summary.baseline.avgFps.toFixed(0) : "…"}</span>
         <span className="tabular text-right">{summary?.baseline ? summary.baseline.low1Fps.toFixed(0) : "…"}</span>
@@ -291,6 +302,11 @@ function StepRow({ step, cols, t }: { step: Step; cols: string; t: TFunction }) 
       <span className="truncate">
         {candidateName(step.candidate, t)}
         {step.candidate.kind.kind === "graphics" && <span className="tabular ml-2 text-xs text-fg-muted">→ {step.candidate.kind.value}</span>}
+        {step.candidate.kind.kind === "graphicsGroup" && (
+          <span className="ml-2 text-xs text-fg-muted">
+            {step.candidate.kind.items.map((i) => `${changeName(GRAPHICS_PREFIX + i.id, t)} → ${i.value}`).join(", ")}
+          </span>
+        )}
       </span>
       <span className="tabular text-right">
         {before && after ? (
@@ -315,6 +331,13 @@ function TimeBox({ startedAt, deadline, tried, total, t }: { startedAt: number; 
     const id = setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => clearInterval(id);
   }, []);
+  if (deadline === 0) {
+    return (
+      <Card>
+        <p className="m-0 text-[13px] text-fg-muted">{t("optimize.clockWaits")}</p>
+      </Card>
+    );
+  }
   const budget = deadline - startedAt;
   const elapsed = Math.min(budget, now - startedAt);
   return (
@@ -338,7 +361,9 @@ function current(summary: OptimizeSummary): Sample | null {
 
 function counts(summary: OptimizeSummary) {
   const by = (v: Verdict) => summary.steps.filter((s) => s.verdict === v).length;
-  return { kept: by("kept"), undone: by("worse") + by("withinNoise") + by("failed"), already: by("alreadySet") };
+  const undoneAll = summary.outcome === "hardStop" || summary.outcome === "notConfirmed";
+  const rejected = by("worse") + by("withinNoise") + by("failed");
+  return { kept: undoneAll ? 0 : by("kept"), undone: rejected + (undoneAll ? by("kept") : 0), already: by("alreadySet") };
 }
 
 function SoFar({ summary, running, t }: { summary: OptimizeSummary; running: boolean; t: TFunction }) {
@@ -367,6 +392,8 @@ function ResultCard({ summary, t }: { summary: OptimizeSummary; t: TFunction }) 
   const base = summary.baseline;
   const after = current(summary);
   const kept = summary.steps.filter((s) => s.verdict === "kept");
+  const notUndone = summary.notUndone?.length ?? 0;
+  const undoneAll = summary.outcome === "hardStop" || summary.outcome === "notConfirmed";
   return (
     <Card className="flex items-center gap-6">
       <div className="min-w-0 flex-1">
@@ -375,9 +402,14 @@ function ResultCard({ summary, t }: { summary: OptimizeSummary; t: TFunction }) 
           <span className="text-[15px] font-semibold">{t(`optimize.outcomes.${summary.outcome}.title`, { count: kept.length })}</span>
         </div>
         <p className="mb-0 mt-1.5 text-[13px] text-fg-muted">
-          {summary.error ? t("errors.generic", { message: summary.error }) : t(`optimize.outcomes.${summary.outcome}.body`)}
+          {summary.error
+            ? t("errors.generic", { message: summary.error })
+            : summary.outcome === "failed" && summary.fpsCap
+              ? t("optimize.capFailed", { fps: Math.round(summary.fpsCap) })
+              : t(`optimize.outcomes.${summary.outcome}.body`, { fps: Math.round(summary.fpsCap ?? 0) })}
         </p>
-        {kept.length > 0 && summary.outcome !== "hardStop" && (
+        {notUndone > 0 && <p className="mb-0 mt-1.5 text-[13px] text-warn">{t("optimize.notUndone", { count: notUndone })}</p>}
+        {kept.length > 0 && !undoneAll && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {kept.map((s, i) => (
               <Chip key={i} tone="good">

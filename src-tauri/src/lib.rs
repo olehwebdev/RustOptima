@@ -6,7 +6,17 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must be the first plugin. Two copies of the app would overwrite each
+    // other's history, so a second start brings the first window forward.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(state::AppState::load(data_dir)?);
@@ -17,11 +27,7 @@ pub fn run() {
                     tauri_plugin_global_shortcut::Builder::new()
                         .with_handler(|app, _shortcut, event| {
                             if event.state() == ShortcutState::Pressed {
-                                let state = app.state::<state::AppState>();
-                                state
-                                    .optimizer
-                                    .ready
-                                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                                app.state::<state::AppState>().optimizer.ready();
                             }
                         })
                         .build(),
@@ -44,6 +50,7 @@ pub fn run() {
             commands::apply_tweak,
             commands::undo_change,
             commands::undo_all,
+            commands::startup_notice,
             commands::list_history,
             commands::graphics_catalog,
             commands::graphics_values,
