@@ -6,6 +6,7 @@
 //!   documented Windows settings.
 //! - Every change is snapshotted before it is written and can be undone.
 
+pub mod activity;
 pub mod bench;
 pub mod capture;
 pub mod config_file;
@@ -18,6 +19,7 @@ pub mod launch_options;
 pub mod optimize;
 pub mod scan;
 pub mod settings;
+pub mod store;
 pub mod system;
 pub mod tweaks;
 pub mod vdf;
