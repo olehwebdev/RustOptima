@@ -6,6 +6,8 @@ import { Check } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { SOURCE_BY_TARGET } from "@/lib/values";
+import { useScan } from "@/lib/scan";
+import { healthSummary } from "@/pages/System";
 import { fpsHistory, sparkAvg, sparkChanges, sparkHealth, sparkLow } from "@/lib/sample";
 import { useApp } from "@/store/app";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -23,6 +25,8 @@ export function Overview() {
   const [range, setRange] = useState<Range>("30d");
   const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
   const active = history.data?.filter((c) => c.status === "active").length ?? 0;
+  const scan = useScan();
+  const health = scan.data ? healthSummary(scan.data, t) : null;
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -68,11 +72,11 @@ export function Overview() {
         />
         <StatCard
           label={t("overview.health")}
-          value={81}
+          value={scan.data?.score ?? "—"}
           unit="/100"
           footer={
             <>
-              <Chip tone="bad">{t("overview.xmpOff")}</Chip>
+              {health ? <Chip tone={health.tone}>{health.text}</Chip> : <Chip>{t("system.scanning")}</Chip>}
               <Sparkline values={sparkHealth} color="#55555C" />
             </>
           }
@@ -119,18 +123,24 @@ export function Overview() {
 function DoNext() {
   const { t } = useTranslation();
   const go = useApp((s) => s.go);
+  const scan = useScan();
+  const top = scan.data?.checks.find((c) => c.status === "warn") ?? scan.data?.checks.find((c) => c.status === "info");
   const row = "flex items-center gap-2.5 border-t border-line py-2.5";
   const box = <span className="size-4 shrink-0 rounded border-[1.5px] border-[#3a3a40]" />;
   return (
     <Card>
-      <CardHeader title={t("overview.doNext")} note={t("overview.doNextNote")} aside={<span className="tabular text-xs text-fg-muted">{t("overview.items", { count: 3 })}</span>} />
+      <CardHeader title={t("overview.doNext")} note={t("overview.doNextNote")} aside={<span className="tabular text-xs text-fg-muted">{t("overview.items", { count: top ? 3 : 2 })}</span>} />
       <div className="flex flex-col">
-        <div className={row}>
-          {box}
-          <span className="grow text-sm">{t("overview.todoXmp")}</span>
-          <Chip tone="outline">{t("overview.guide")}</Chip>
-          <Chip tone="warn">{t("overview.high")}</Chip>
-        </div>
+        {top && (
+          <div className={row}>
+            {box}
+            <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("system")}>
+              {t(`system.checks.${top.id}.title`)}
+            </button>
+            <Chip tone="outline">{t("nav.system").toUpperCase()}</Chip>
+            <Chip tone={top.status === "warn" ? "bad" : "warn"}>{t(`system.status.${top.status}`).toUpperCase()}</Chip>
+          </div>
+        )}
         <div className={row}>
           {box}
           <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("tweaks")}>
@@ -202,17 +212,38 @@ function RecentChanges() {
 
 function YourPc() {
   const { t } = useTranslation();
-  const { data } = useQuery({ queryKey: ["systemInfo"], queryFn: api.systemInfo, staleTime: Infinity });
+  const go = useApp((s) => s.go);
+  const { data } = useScan();
   const unknown = <span className="text-fg-muted">{t("overview.unknown")}</span>;
+  const s = data?.scan.system;
+  const m = data?.scan.memory;
+  const memWarn = data?.checks.some((c) => c.id === "memorySpeed" && c.status === "warn");
+  const drive = data?.scan.gameDrive;
   const rows: [string, React.ReactNode][] = [
-    [t("overview.cpu"), data?.cpu ? `${data.cpu} · ${t("overview.cores", { n: data.cpuCores })}` : unknown],
-    [t("overview.gpu"), data?.gpu ? `${data.gpu}${data.gpuMemoryGb ? ` · ${data.gpuMemoryGb} GB` : ""}` : unknown],
-    [t("overview.memory"), data?.memoryGb ? `${data.memoryGb} GB` : unknown],
-    [t("overview.os"), data?.os ?? unknown],
+    [t("overview.cpu"), s?.cpu ?? unknown],
+    [t("overview.gpu"), s?.gpu ? `${s.gpu}${s.gpuMemoryGb ? ` · ${s.gpuMemoryGb} GB` : ""}` : unknown],
+    [
+      t("overview.memory"),
+      m?.configuredMts ? (
+        <span className={memWarn ? "text-warn" : undefined}>
+          {m.ratedMts && memWarn ? `${m.configuredMts} / ${m.ratedMts} MT/s` : `${s?.memoryGb ?? "?"} GB · ${m.configuredMts} MT/s`}
+        </span>
+      ) : s?.memoryGb ? (
+        `${s.memoryGb} GB`
+      ) : (
+        unknown
+      ),
+    ],
+    [t("system.labels.gameDrive"), drive ? `${drive.mount} · ${drive.kind === "unknown" ? "?" : drive.kind.toUpperCase()} · ${Math.round(drive.freeGb)} GB` : unknown],
   ];
   return (
     <Card className="py-3.5">
-      <h2 className="m-0 mb-1.5 text-sm font-semibold">{t("overview.yourPc")}</h2>
+      <div className="mb-1.5 flex items-baseline justify-between">
+        <h2 className="m-0 text-sm font-semibold">{t("overview.yourPc")}</h2>
+        <button className="cursor-pointer text-[13px] text-fg-muted hover:text-fg" onClick={() => go("system")}>
+          {t("nav.system")} →
+        </button>
+      </div>
       {rows.map(([k, v]) => (
         <div key={k} className="flex justify-between gap-4 border-t border-line py-[7px] text-[13px]">
           <span className="shrink-0 text-fg-muted">{k}</span>

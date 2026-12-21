@@ -17,7 +17,9 @@ Early scaffold. What works today:
   - **Steam launch options:** `userdata/<account>/config/localconfig.vdf`, changing only our flag and refused while Steam runs, because Steam rewrites the file on exit.
   - **Windows (no admin needed):** active power plan via `powercfg`, Game Mode and per-exe fullscreen optimizations under `HKEY_CURRENT_USER`.
 
-Not yet built: the elevated helper for admin-only settings and CPU affinity, PresentMon frame capture, sensors, accounts and billing. Benchmark and Auto-optimize screens show sample data, and say so.
+- **PC scan and health checks** (System screen): CPU, GPU, memory speed against its rating (XMP/EXPO), GPU driver age, display mode, the drive Rust is on and its free space, power plan, and running overlay or recording apps, rolled into a health score. Read-only.
+
+Not yet built: temperatures (sensor sidecar), the elevated helper for admin-only settings and CPU affinity, PresentMon frame capture, sensors, accounts and billing. Benchmark and Auto-optimize screens show sample data, and say so.
 
 The starter tweak catalog's config keys must be verified against the current game build before release; the real catalog will ship remotely and be versioned per game update.
 

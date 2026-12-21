@@ -41,6 +41,30 @@ export interface SystemInfo {
   gpuMemoryGb: number | null;
 }
 
+export type CheckStatus = "pass" | "info" | "warn" | "unknown";
+
+export interface Check {
+  id: string;
+  status: CheckStatus;
+  params: Record<string, string>;
+}
+
+export interface PcScan {
+  system: SystemInfo;
+  memory: { modules: number; kind: "ddr3" | "ddr4" | "ddr5" | "other" | null; configuredMts: number | null; ratedMts: number | null };
+  gpuDriver: { name: string; version: string | null; date: string | null } | null;
+  display: { width: number; height: number; refreshHz: number } | null;
+  gameDrive: { mount: string; kind: "ssd" | "hdd" | "unknown"; totalGb: number; freeGb: number } | null;
+  powerPlan: string | null;
+  backgroundApps: string[];
+}
+
+export interface ScanReport {
+  scan: PcScan;
+  checks: Check[];
+  score: number;
+}
+
 export interface GameStatus {
   running: boolean;
   steamRunning: boolean;
@@ -58,6 +82,7 @@ export const inDesktopApp = isTauri();
 export const api = {
   systemInfo: () => call<SystemInfo>("system_info"),
   gameStatus: () => call<GameStatus>("game_status"),
+  scanPc: () => call<ScanReport>("scan_pc"),
   listTweaks: () => call<Tweak[]>("list_tweaks"),
   tweakCurrentValue: (id: string) => call<string | null>("tweak_current_value", { id }),
   applyTweak: (id: string) => call<Change>("apply_tweak", { id }),
@@ -122,6 +147,29 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
   switch (cmd) {
     case "system_info":
       return { os: "Browser preview", cpu: null, cpuCores: navigator.hardwareConcurrency ?? 0, memoryGb: null, gpu: null, gpuMemoryGb: null } satisfies SystemInfo;
+    case "scan_pc":
+      // Sample machine for the browser preview.
+      return {
+        scan: {
+          system: { os: "Windows 11 Pro 24H2", cpu: "AMD Ryzen 7 5800X3D", cpuCores: 16, memoryGb: 32, gpu: "NVIDIA GeForce RTX 3070", gpuMemoryGb: 8 },
+          memory: { modules: 2, kind: "ddr4", configuredMts: 2133, ratedMts: 3600 },
+          gpuDriver: { name: "NVIDIA GeForce RTX 3070", version: "32.0.15.6094", date: "2025-03-18" },
+          display: { width: 2560, height: 1440, refreshHz: 165 },
+          gameDrive: { mount: "D:\\", kind: "ssd", totalGb: 931.5, freeGb: 214.2 },
+          powerPlan: BALANCED,
+          backgroundApps: ["Overwolf"],
+        },
+        checks: [
+          { id: "memorySpeed", status: "warn", params: { now: "2133", rated: "3600" } },
+          { id: "memorySize", status: "pass", params: { gb: "32" } },
+          { id: "driveKind", status: "pass", params: { mount: "D:\\" } },
+          { id: "driveSpace", status: "pass", params: { mount: "D:\\", free: "214", min: "20" } },
+          { id: "powerPlan", status: "info", params: { scheme: BALANCED } },
+          { id: "gpuDriver", status: "info", params: { date: "2025-03-18", days: "643" } },
+          { id: "backgroundApps", status: "info", params: { apps: "Overwolf", count: "1" } },
+        ],
+        score: 70,
+      } satisfies ScanReport;
     case "game_status":
       return { running: false, steamRunning: false, installDir: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rust" } satisfies GameStatus;
     case "list_tweaks":

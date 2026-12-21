@@ -272,5 +272,89 @@
   "errors": {
     "generic": "Something went wrong: {{message}}",
     "browserPreview": "Running in a browser preview. Changes are simulated; run the desktop app to write real files."
+  },
+  "system": {
+    "title": "System",
+    "subtitle": "A read-only scan of your PC. Nothing here changes a setting.",
+    "rescan": "Scan again",
+    "scanning": "Scanning…",
+    "hardware": "Hardware",
+    "checks": {
+      "memorySpeed": {
+        "title": "Memory speed",
+        "pass": "Running at {{now}} MT/s.",
+        "info": "Running at {{now}} MT/s, the default speed for this memory type. If your kit is rated faster, turn on XMP or EXPO in BIOS.",
+        "warn": "Running at {{now}} MT/s, below the rated {{rated}} MT/s. Turn on XMP or EXPO in BIOS.",
+        "unknown": "Couldn't read the memory speed."
+      },
+      "memorySize": {
+        "title": "Memory size",
+        "pass": "{{gb}} GB is enough for Rust.",
+        "info": "{{gb}} GB works, but busy servers can use more. 16 GB or more is smoother.",
+        "warn": "{{gb}} GB is below what Rust needs on busy servers. Expect stutters.",
+        "unknown": "Couldn't read the installed memory."
+      },
+      "driveKind": {
+        "title": "Game drive",
+        "pass": "Rust is on an SSD ({{mount}}).",
+        "warn": "Rust is on a hard drive ({{mount}}). An SSD cuts load times and texture stutter.",
+        "unknown": "Couldn't tell what kind of drive Rust is on."
+      },
+      "driveSpace": {
+        "title": "Free space",
+        "pass": "{{free}} GB free on {{mount}}.",
+        "warn": "Only {{free}} GB free on {{mount}}. Keep at least {{min}} GB for updates and the shader cache.",
+        "unknown": "Couldn't read free space, because Rust wasn't found."
+      },
+      "powerPlan": {
+        "title": "Power plan",
+        "pass": "A high-performance power plan is active.",
+        "info": "A balanced or power-saving plan is active. The High-performance power plan tweak switches it, and Undo switches it back.",
+        "unknown": "Couldn't read the power plan."
+      },
+      "gpuDriver": {
+        "title": "GPU driver",
+        "pass": "Driver from {{date}}.",
+        "info": "Driver from {{date}}, {{days}} days old. Newer drivers often fix stutters after game updates.",
+        "unknown": "Couldn't read the GPU driver date."
+      },
+      "backgroundApps": {
+        "title": "Overlays and recorders",
+        "pass": "None of the overlay or recording apps we look for are running.",
+        "info": "Running now: {{apps}}. Overlays and recorders can cost FPS, so close the ones you don't need."
+      }
+    },
+    "score": "Health score",
+    "toFix": "{{count}} to fix",
+    "tips": "{{count}} tips",
+    "allGood": "all good",
+    "tempsLater": "Temperatures and clocks come with the sensor add-on in a later version.",
+    "labels": {
+      "cpu": "CPU",
+      "gpu": "GPU",
+      "memory": "Memory",
+      "display": "Display",
+      "driver": "GPU driver",
+      "gameDrive": "Rust drive",
+      "os": "Windows"
+    },
+    "status": {
+      "pass": "OK",
+      "info": "Tip",
+      "warn": "Fix",
+      "unknown": "Unknown"
+    },
+    "values": {
+      "memory": "{{gb}} GB · {{kind}} · {{mts}} MT/s",
+      "memoryNoSpeed": "{{gb}} GB",
+      "display": "{{w}}×{{h}} · {{hz}} Hz",
+      "drive": "{{mount}} · {{kind}} · {{free}} of {{total}} GB free",
+      "driver": "{{version}} · {{date}}",
+      "ssd": "SSD",
+      "hdd": "HDD",
+      "unknownKind": "unknown type",
+      "notFound": "Rust not found"
+    },
+    "checksTitle": "Health checks"
   }
 }

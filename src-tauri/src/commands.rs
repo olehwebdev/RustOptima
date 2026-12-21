@@ -1,6 +1,8 @@
 //! Commands the UI calls through `invoke`. Each returns plain JSON.
 
+use optima_core::health::{self, Check};
 use optima_core::history::{Change, History};
+use optima_core::scan::{self, PcScan};
 use optima_core::settings::Settings;
 use optima_core::system::SystemInfo;
 use optima_core::tweaks::Tweak;
@@ -21,6 +23,37 @@ pub struct GameStatus {
 #[tauri::command]
 pub async fn system_info() -> SystemInfo {
     system::scan()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    scan: PcScan,
+    checks: Vec<Check>,
+    score: u8,
+}
+
+/// Full PC scan plus health checks. WMI and process listing can take a
+/// second, so it runs off the main thread.
+#[tauri::command]
+pub async fn scan_pc(state: State<'_, AppState>) -> Result<ScanReport> {
+    let install = state.install_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let scan = scan::scan(install.as_deref());
+        let today = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64 / 86_400)
+            .unwrap_or(0);
+        let checks = health::run(&scan, today);
+        let score = health::score(&checks);
+        ScanReport {
+            scan,
+            checks,
+            score,
+        }
+    })
+    .await
+    .map_err(|e| Error::Invalid(e.to_string()))
 }
 
 #[tauri::command]
