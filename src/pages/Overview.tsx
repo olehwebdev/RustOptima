@@ -1,0 +1,223 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check } from "lucide-react";
+
+import { api } from "@/lib/api";
+import { formatTime } from "@/lib/format";
+import { fpsHistory, sparkAvg, sparkChanges, sparkHealth, sparkLow } from "@/lib/sample";
+import { useApp } from "@/store/app";
+import { Card, CardHeader } from "@/components/ui/Card";
+import { Chip, ProBadge } from "@/components/ui/Chip";
+import { PageTitle } from "@/components/ui/PageTitle";
+import { Segmented } from "@/components/ui/Segmented";
+import { Sparkline } from "@/components/ui/Sparkline";
+import { StatCard } from "@/components/ui/StatCard";
+import { AreaChart } from "@/components/charts/AreaChart";
+
+type Range = "last" | "30d" | "all";
+
+export function Overview() {
+  const { t } = useTranslation();
+  const [range, setRange] = useState<Range>("30d");
+  const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
+  const active = history.data?.filter((c) => c.status === "active").length ?? 0;
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <PageTitle
+        title={t("overview.greeting")}
+        subtitle={t("overview.subtitle")}
+        actions={
+          <Segmented<Range>
+            label={t("overview.range")}
+            value={range}
+            onChange={setRange}
+            options={[
+              { value: "last", label: t("overview.lastRun") },
+              { value: "30d", label: t("overview.days30") },
+              { value: "all", label: t("overview.sinceInstall") },
+            ]}
+          />
+        }
+      />
+
+      <div className="grid grid-cols-4 gap-3">
+        <StatCard
+          label={t("overview.avgFps")}
+          value={118}
+          unit={t("common.fps")}
+          footer={
+            <>
+              <Chip tone="good">{t("overview.vsInstall", { n: 22 })}</Chip>
+              <Sparkline values={sparkAvg} />
+            </>
+          }
+        />
+        <StatCard
+          label={t("overview.low1")}
+          value={71}
+          unit={t("common.fps")}
+          footer={
+            <>
+              <Chip tone="good">▲ 14</Chip>
+              <Sparkline values={sparkLow} />
+            </>
+          }
+        />
+        <StatCard
+          label={t("overview.health")}
+          value={81}
+          unit="/100"
+          footer={
+            <>
+              <Chip tone="bad">{t("overview.xmpOff")}</Chip>
+              <Sparkline values={sparkHealth} color="#55555C" />
+            </>
+          }
+        />
+        <StatCard
+          label={t("overview.activeChanges")}
+          value={active}
+          unit={t("overview.undoable")}
+          footer={
+            <>
+              <Chip>{t("overview.allSnapshotted")}</Chip>
+              <Sparkline values={sparkChanges} color="#55555C" />
+            </>
+          }
+        />
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-3">
+        <Card>
+          <CardHeader
+            title={t("overview.fpsOverTime")}
+            note={`${t("overview.fpsOverTimeNote")} · ${t("common.sampleData")}`}
+            aside={
+              <div className="flex gap-4 text-[13px]">
+                <span className="border-b-[1.5px] border-fg pb-1">{t("overview.average")}</span>
+                <span className="text-fg-muted">{t("overview.low1")}</span>
+                <span className="text-fg-muted">{t("overview.stutters")}</span>
+              </div>
+            }
+          />
+          <AreaChart values={fpsHistory} height={196} label={t("overview.fpsOverTime")} />
+        </Card>
+        <DoNext />
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-3">
+        <RecentChanges />
+        <YourPc />
+      </div>
+    </div>
+  );
+}
+
+function DoNext() {
+  const { t } = useTranslation();
+  const go = useApp((s) => s.go);
+  const row = "flex items-center gap-2.5 border-t border-line py-2.5";
+  const box = <span className="size-4 shrink-0 rounded border-[1.5px] border-[#3a3a40]" />;
+  return (
+    <Card>
+      <CardHeader title={t("overview.doNext")} note={t("overview.doNextNote")} aside={<span className="tabular text-xs text-fg-muted">{t("overview.items", { count: 3 })}</span>} />
+      <div className="flex flex-col">
+        <div className={row}>
+          {box}
+          <span className="grow text-sm">{t("overview.todoXmp")}</span>
+          <Chip tone="outline">{t("overview.guide")}</Chip>
+          <Chip tone="warn">{t("overview.high")}</Chip>
+        </div>
+        <div className={row}>
+          {box}
+          <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("tweaks")}>
+            {t("overview.todoTweaks")}
+          </button>
+          <Chip tone="outline">{t("nav.tweaks").toUpperCase()}</Chip>
+          <Chip tone="good">+9 FPS</Chip>
+        </div>
+        <div className={row}>
+          {box}
+          <button className="grow cursor-pointer text-left text-sm hover:text-white" onClick={() => go("optimize")}>
+            {t("overview.todoOptimize")}
+          </button>
+          <ProBadge />
+        </div>
+        <div className={`${row} text-fg-muted`}>
+          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-[#2c2c31]">
+            <Check size={10} strokeWidth={3} className="text-fg" />
+          </span>
+          <span className="grow text-sm line-through">{t("overview.todoOverlays")}</span>
+          <Chip tone="outline">{t("overview.done")}</Chip>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function RecentChanges() {
+  const { t, i18n } = useTranslation();
+  const go = useApp((s) => s.go);
+  const qc = useQueryClient();
+  const notify = useApp((s) => s.notify);
+  const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
+  const undo = useMutation({
+    mutationFn: api.undoChange,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["history"] }),
+    onError: (e) => notify(t("errors.generic", { message: String(e) }), "error"),
+  });
+  const rows = history.data?.slice(0, 3) ?? [];
+  return (
+    <Card className="py-3.5">
+      <div className="mb-1.5 flex items-baseline justify-between">
+        <h2 className="m-0 text-sm font-semibold">{t("overview.recentChanges")}</h2>
+        <button className="cursor-pointer text-[13px] text-fg-muted hover:text-fg" onClick={() => go("history")}>
+          {t("overview.viewHistory")}
+        </button>
+      </div>
+      {rows.length === 0 && <div className="border-t border-line py-3 text-[13px] text-fg-muted">{t("overview.noChanges")}</div>}
+      {rows.map((c) => (
+        <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_130px_70px_64px] items-center border-t border-line py-2 text-sm">
+          <span className="flex items-center gap-2 truncate">
+            <span className={`size-[7px] shrink-0 rounded-full ${c.status === "active" ? "bg-good" : "bg-fg-muted"}`} />
+            {t(`tweaks.items.${c.tweakId}.name`)}
+          </span>
+          <span className="text-xs text-fg-muted">{t("tweaks.source.gameConfig")}</span>
+          <span className="tabular text-xs text-fg-muted">{formatTime(c.appliedAt, i18n.language)}</span>
+          {c.status === "active" ? (
+            <button className="cursor-pointer text-right text-[13px] text-lime hover:underline" onClick={() => undo.mutate(c.id)}>
+              {t("common.undo")}
+            </button>
+          ) : (
+            <span className="text-right text-[13px] text-fg-muted">{t("common.undone")}</span>
+          )}
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+function YourPc() {
+  const { t } = useTranslation();
+  const { data } = useQuery({ queryKey: ["systemInfo"], queryFn: api.systemInfo, staleTime: Infinity });
+  const unknown = <span className="text-fg-muted">{t("overview.unknown")}</span>;
+  const rows: [string, React.ReactNode][] = [
+    [t("overview.cpu"), data?.cpu ? `${data.cpu} · ${t("overview.cores", { n: data.cpuCores })}` : unknown],
+    [t("overview.gpu"), data?.gpu ? `${data.gpu}${data.gpuMemoryGb ? ` · ${data.gpuMemoryGb} GB` : ""}` : unknown],
+    [t("overview.memory"), data?.memoryGb ? `${data.memoryGb} GB` : unknown],
+    [t("overview.os"), data?.os ?? unknown],
+  ];
+  return (
+    <Card className="py-3.5">
+      <h2 className="m-0 mb-1.5 text-sm font-semibold">{t("overview.yourPc")}</h2>
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-4 border-t border-line py-[7px] text-[13px]">
+          <span className="shrink-0 text-fg-muted">{k}</span>
+          <span className="tabular truncate text-right">{v}</span>
+        </div>
+      ))}
+    </Card>
+  );
+}

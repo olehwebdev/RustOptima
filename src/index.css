@@ -1,0 +1,77 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Design tokens from the RustOptima mockup: neutral near-black, hairline
+   borders, lime as the only brand accent, blue reserved for chart data. */
+@theme {
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+
+  --color-app: #0b0b0c;
+  --color-sidebar: #0e0e10;
+  --color-canvas: #121214;
+  --color-card: #17171a;
+  --color-raised: #1b1b1f;
+  --color-input: #131316;
+  --color-segment: #26262b;
+  --color-line: #1d1d21;
+  --color-line-strong: #232327;
+  --color-line-faint: #2a2a2f;
+
+  --color-fg: #ededef;
+  --color-fg-soft: #c9c9cf;
+  --color-fg-muted: #8b8b92;
+  --color-fg-faint: #45454b;
+
+  --color-lime: #c8f25a;
+  --color-lime-soft: #1d2312;
+  --color-data: #5b8cff;
+  --color-good: #3dd68c;
+  --color-good-soft: #12261c;
+  --color-bad: #ff6b6b;
+  --color-bad-soft: #2a1416;
+  --color-warn: #f5b54a;
+  --color-warn-soft: #2a2110;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-app);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-lime) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-lime);
+    outline-offset: 2px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-faint) transparent;
+  }
+}
+
+@utility tabular {
+  font-family: var(--font-mono);
+  font-feature-settings: "tnum";
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
