@@ -102,6 +102,7 @@
     "measured": "Measured on 4,210 PCs",
     "measuredBody": "Raised 1% lows on 78% of PCs, median +9 FPS. Biggest gains on 8 GB GPUs.",
     "pending": "Changes pending: {{count}} · snapshot first",
+    "nothingPending": "Already applied · undo it in History",
     "apply": "Apply",
     "applyTest": "Apply and test",
     "applied": "Applied. A snapshot was saved, so you can undo it any time.",

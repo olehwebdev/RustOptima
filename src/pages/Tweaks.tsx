@@ -117,7 +117,7 @@ export function Tweaks() {
         {selected && (
           <SidePanel
             tweak={selected}
-            pending={checked.size}
+            pending={checked.size || (activeIds.has(selected.id) ? 0 : 1)}
             busy={apply.isPending}
             onApply={() => apply.mutate(checked.size ? [...checked] : [selected.id])}
           />
@@ -213,9 +213,11 @@ function SidePanel(props: { tweak: Tweak; pending: number; busy: boolean; onAppl
       {current.isError && <p className="m-0 text-xs text-bad">{String(current.error)}</p>}
       {steamWarning && <p className="m-0 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{t("tweaks.closeSteam")}</p>}
       <div className="grow" />
-      <div className="text-xs text-fg-muted">{t("tweaks.pending", { count: props.pending || 1 })}</div>
+      <div className="text-xs text-fg-muted">
+        {props.pending > 0 ? t("tweaks.pending", { count: props.pending }) : t("tweaks.nothingPending")}
+      </div>
       <div className="flex gap-2">
-        <Button variant="primary" className="grow" disabled={props.busy} onClick={props.onApply}>
+        <Button variant="primary" className="grow" disabled={props.busy || props.pending === 0} onClick={props.onApply}>
           {t("tweaks.apply")}
         </Button>
         <Button className="grow" disabled title={t("common.comingSoon")}>
