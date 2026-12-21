@@ -5,14 +5,17 @@
 //! Flow: run PresentMon for N seconds against the game process, parse its
 //! CSV, turn it into a [`Report`] and save it as JSON.
 
+use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::bench::{frame_stats, FrameStats};
 use crate::config_file::ConfigFile;
 use crate::game::{self, CLIENT_PROCESS};
+use crate::recorder;
 use crate::{Error, Result};
 
 /// A frame counts as GPU-bound when the GPU was busy for at least this
@@ -459,6 +462,27 @@ pub fn presentmon_args(seconds: u32, csv: &Path) -> Vec<String> {
     .collect()
 }
 
+/// Arguments for a live recording by the already elevated [`recorder`], which
+/// reads the CSV from PresentMon's output as it is written.
+pub(crate) fn live_args(seconds: u32) -> Vec<String> {
+    [
+        "--process_name",
+        CLIENT_PROCESS,
+        "--output_stdout",
+        "--timed",
+        &seconds.to_string(),
+        "--terminate_after_timed",
+        "--session_name",
+        "RustOptima",
+        "--stop_existing_session",
+        "--no_console_stats",
+        "--qpc_time_ms",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
 /// Runs one capture and returns the report. `known_caps` comes from
 /// [`known_caps`]. Blocks for `seconds` plus
 /// start-up time, so call it off the UI thread.
@@ -550,58 +574,75 @@ const FOCUS_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// One PresentMon process for a whole auto-optimize run, so the admin
 /// prompt appears once, at the start, instead of before every capture.
-/// Frames carry performance-counter times, and each [`LiveSession::record`]
-/// cuts its window out of the growing CSV. PresentMon follows the game by
-/// name, so it keeps recording across restarts.
+/// PresentMon runs under the elevated [`recorder`], which sends each frame
+/// here as it is drawn. Frames carry performance-counter times, and each
+/// [`LiveSession::record`] cuts its window out of them. PresentMon follows the
+/// game by name, so it keeps recording across restarts.
+///
+/// Dropping the session ends PresentMon.
 pub struct LiveSession {
-    child: std::process::Child,
-    csv: PathBuf,
+    stream: TcpStream,
+    feed: Arc<Feed>,
 }
 
-/// How long to wait for the admin prompt to be answered.
-const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// What the recorder has sent so far.
+#[derive(Default)]
+struct Feed {
+    state: Mutex<FeedState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct FeedState {
+    ready: bool,
+    /// Why the recorder stopped, once it has.
+    ended: Option<String>,
+    /// The CSV header. PresentMon writes it once, with the first frame.
+    header: String,
+    /// Frame lines, kept only while a recording runs.
+    recording: bool,
+    frames: String,
+}
+
+/// How long the recorder may take from its start until PresentMon records.
+const READY_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long ending a session waits for PresentMon to be gone, so the next
+/// one doesn't meet it.
+const END_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl LiveSession {
-    /// Starts PresentMon for up to `total_s` seconds and waits until it is
-    /// recording (its CSV exists).
-    pub fn start(presentmon: &Path, total_s: u32, work_dir: &Path) -> Result<Self> {
-        if !presentmon.is_file() {
-            return Err(Error::Invalid(format!(
-                "PresentMon was not found at {}",
-                presentmon.display()
-            )));
+    /// Asks for admin rights, starts PresentMon for up to `total_s` seconds
+    /// and waits until it is recording.
+    pub fn start(total_s: u32) -> Result<Self> {
+        Self::start_with(total_s, recorder::launch_elevated)
+    }
+
+    fn start_with(
+        total_s: u32,
+        launch: impl FnOnce(&recorder::Request) -> Result<()>,
+    ) -> Result<Self> {
+        let stream = recorder::connect(total_s, launch)?;
+        let feed = Arc::new(Feed::default());
+        let reader = stream.try_clone()?;
+        std::thread::spawn({
+            let feed = feed.clone();
+            move || feed.read(reader)
+        });
+        let session = Self { stream, feed };
+        let state = session.feed.state.lock().unwrap();
+        let (state, _) = session
+            .feed
+            .changed
+            .wait_timeout_while(state, READY_TIMEOUT, |s| !s.ready && s.ended.is_none())
+            .unwrap();
+        state.check()?;
+        if !state.ready {
+            return Err(Error::Invalid(
+                "PresentMon did not start recording in time".into(),
+            ));
         }
-        std::fs::create_dir_all(work_dir)?;
-        let started_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let csv = work_dir.join(format!("optimize-{started_at}.csv"));
-        let mut command = std::process::Command::new(presentmon);
-        command.args(presentmon_args(total_s, &csv));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command.spawn()?;
-        let begun = std::time::Instant::now();
-        while !csv.exists() {
-            if let Some(status) = child.try_wait()? {
-                return Err(Error::Invalid(format!(
-                    "PresentMon exited with {status} before recording; was the admin prompt declined?"
-                )));
-            }
-            if begun.elapsed() > START_TIMEOUT {
-                let _ = child.kill();
-                return Err(Error::Invalid(
-                    "PresentMon did not start recording in time".into(),
-                ));
-            }
-            std::thread::sleep(FOCUS_POLL);
-        }
-        Ok(Self { child, csv })
+        drop(state);
+        Ok(session)
     }
 
     /// Records `seconds` of the game from now and returns the report.
@@ -619,17 +660,14 @@ impl LiveSession {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let t0 = game::qpc_ms().ok_or_else(|| Error::Invalid("recording needs Windows".into()))?;
+        let _frames = self.feed.keep_frames();
         let mut unfocused_at = Vec::new();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(u64::from(seconds));
         while std::time::Instant::now() < end {
             if stop() {
                 return Err(Error::Cancelled);
             }
-            if let Some(status) = self.child.try_wait()? {
-                return Err(Error::Invalid(format!(
-                    "PresentMon stopped early ({status})"
-                )));
-            }
+            self.feed.state.lock().unwrap().check()?;
             std::thread::sleep(FOCUS_POLL);
             if game::game_has_focus() == Some(false) {
                 unfocused_at.push(game::qpc_ms().unwrap_or(f64::NAN));
@@ -637,11 +675,11 @@ impl LiveSession {
         }
         let t1 = game::qpc_ms().unwrap_or(t0);
         // PresentMon writes each frame as it is processed, a moment after it
-        // is drawn: wait until the CSV has caught up with the window's end.
+        // is drawn: wait until the frames have caught up with the window's end.
         let mut capture = None;
         for _ in 0..10 {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            let c = self.read_window(t0, t1)?;
+            let c = self.feed.window(t0, t1);
             let caught_up = c
                 .as_ref()
                 .and_then(|c| c.qpc_ms.as_ref())
@@ -664,12 +702,69 @@ impl LiveSession {
             Some((unfocused_at.len() as f64 * FOCUS_POLL.as_secs_f64()).round() as u32);
         Ok(report)
     }
+}
 
-    /// Frames between `t0` and `t1` (performance counter ms), from the lines
-    /// PresentMon has finished writing. `None` when there are none.
-    fn read_window(&self, t0: f64, t1: f64) -> Result<Option<Capture>> {
-        let text = std::fs::read_to_string(&self.csv)?;
-        Ok(window(&text, t0, t1))
+impl FeedState {
+    fn check(&self) -> Result<()> {
+        match &self.ended {
+            Some(reason) => Err(Error::Invalid(reason.clone())),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Feed {
+    /// Takes in what the recorder sends until the connection closes.
+    fn read(&self, stream: TcpStream) {
+        recorder::for_each_line(stream, |line| {
+            let mut state = self.state.lock().unwrap();
+            if line == recorder::READY {
+                state.ready = true;
+                self.changed.notify_all();
+            } else if let Some(reason) = line.strip_prefix(recorder::ERROR) {
+                state.ended = Some(reason.to_string());
+                self.changed.notify_all();
+            } else if state.header.is_empty() {
+                // Anything before the header is not a frame.
+                if line.starts_with("Application,") {
+                    state.header = format!("{line}\n");
+                }
+            } else if state.recording {
+                state.frames.push_str(line);
+                state.frames.push('\n');
+            }
+        });
+        let mut state = self.state.lock().unwrap();
+        state
+            .ended
+            .get_or_insert_with(|| "the frame recorder stopped".into());
+        self.changed.notify_all();
+    }
+
+    /// Keeps frames from now until the returned guard is dropped.
+    fn keep_frames(&self) -> KeepFrames<'_> {
+        self.state.lock().unwrap().recording = true;
+        KeepFrames(self)
+    }
+
+    /// Kept frames between `t0` and `t1` (performance counter ms). `None`
+    /// when there are none.
+    fn window(&self, t0: f64, t1: f64) -> Option<Capture> {
+        let text = {
+            let state = self.state.lock().unwrap();
+            format!("{}{}", state.header, state.frames)
+        };
+        window(&text, t0, t1)
+    }
+}
+
+struct KeepFrames<'a>(&'a Feed);
+
+impl Drop for KeepFrames<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap();
+        state.recording = false;
+        state.frames = String::new();
     }
 }
 
@@ -682,10 +777,15 @@ pub fn window(text: &str, t0: f64, t1: f64) -> Option<Capture> {
 
 impl Drop for LiveSession {
     fn drop(&mut self) {
-        // The elevated copy stops on its own when its timer runs out; this
-        // ends the unelevated launcher and removes the CSV.
-        let _ = self.child.kill();
-        let _ = std::fs::remove_file(&self.csv);
+        // Closing our side tells the recorder to end PresentMon. It closes
+        // its side when that is done.
+        let _ = self.stream.shutdown(Shutdown::Write);
+        let state = self.feed.state.lock().unwrap();
+        let _ = self
+            .feed
+            .changed
+            .wait_timeout_while(state, END_TIMEOUT, |s| s.ended.is_none());
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
@@ -938,5 +1038,133 @@ mod tests {
             .any(|w| w == ["--process_name", "RustClient.exe"]));
         assert!(args.windows(2).any(|w| w == ["--timed", "60"]));
         assert!(args.contains(&"--terminate_after_timed".to_string()));
+    }
+
+    /// A live session against a stand-in for PresentMon: a shell script.
+    #[cfg(unix)]
+    mod live {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Instant;
+
+        const HEADER: &str =
+            "Application,ProcessID,SwapChainAddress,CPUStartQPCTimeInMs,MsBetweenPresents";
+
+        /// Writes the script and returns it. Every call appends its process
+        /// id and arguments to `calls` beside it.
+        fn fake(dir: &Path, body: &str) -> PathBuf {
+            let path = dir.join("presentmon");
+            let calls = dir.join("calls");
+            let script = format!(
+                "#!/bin/sh\necho \"$$ $*\" >> '{}'\ncase \"$1\" in --terminate_existing_session) exit 0;; esac\n{body}\n",
+                calls.display()
+            );
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        fn start(presentmon: &Path) -> Result<LiveSession> {
+            let presentmon = presentmon.to_path_buf();
+            LiveSession::start_with(60, move |request| {
+                let request = request.clone();
+                std::thread::spawn(move || recorder::serve(&request, &presentmon));
+                Ok(())
+            })
+        }
+
+        fn calls(dir: &Path) -> Vec<String> {
+            std::fs::read_to_string(dir.join("calls"))
+                .unwrap()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        fn wait_for_frames(session: &LiveSession, t0: f64, t1: f64) -> Capture {
+            let begun = Instant::now();
+            loop {
+                if let Some(c) = session.feed.window(t0, t1) {
+                    if c.frame_times_ms.len() >= 5 {
+                        return c;
+                    }
+                }
+                assert!(begun.elapsed() < Duration::from_secs(10), "no frames");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// Prints a frame every 10 ms, with a counter as its time.
+        fn endless() -> String {
+            format!(
+                "printf '\\357\\273\\277{HEADER}\\r\\n'; i=0; while :; do i=$((i+1)); \
+                 printf 'RustClient.exe,7,0x1,%d,10.0\\r\\n' $i; sleep 0.01; done"
+            )
+        }
+
+        #[test]
+        fn frames_arrive_while_presentmon_runs() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = start(&fake(dir.path(), &endless())).unwrap();
+            // Nothing is kept until a recording starts.
+            assert!(session.feed.window(0.0, f64::MAX).is_none());
+            let guard = session.feed.keep_frames();
+            let first = wait_for_frames(&session, 0.0, f64::MAX);
+            let t = *first.qpc_ms.as_ref().unwrap().last().unwrap();
+            drop(guard);
+            assert!(session.feed.window(0.0, f64::MAX).is_none());
+
+            // A second recording sees only its own frames.
+            let _guard = session.feed.keep_frames();
+            let second = wait_for_frames(&session, t + 1.0, f64::MAX);
+            assert!(second.qpc_ms.unwrap()[0] > t);
+        }
+
+        #[test]
+        fn dropping_the_session_ends_presentmon() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = start(&fake(dir.path(), &endless())).unwrap();
+            let pid = calls(dir.path())[0].split(' ').next().unwrap().to_string();
+            let alive = || Path::new("/proc").join(&pid).exists();
+            assert!(alive());
+            drop(session);
+            // Gone, with its trace session, by the time drop returns.
+            assert!(!alive());
+            let calls = calls(dir.path());
+            assert_eq!(calls.len(), 2);
+            assert!(
+                calls[1].ends_with("--terminate_existing_session --session_name RustOptima"),
+                "{calls:?}"
+            );
+        }
+
+        #[test]
+        fn a_presentmon_that_fails_gives_its_reason() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = fake(
+                dir.path(),
+                "echo 'error: failed to start trace session: access denied.' >&2; exit 6",
+            );
+            let err = start(&script).err().unwrap().to_string();
+            assert!(err.contains("access denied"), "{err}");
+        }
+
+        #[test]
+        fn a_missing_presentmon_is_reported() {
+            let dir = tempfile::tempdir().unwrap();
+            let err = start(&dir.path().join("nope")).err().unwrap().to_string();
+            assert!(err.contains("could not start PresentMon"), "{err}");
+        }
+
+        #[test]
+        fn presentmon_ending_early_is_noticed() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = start(&fake(dir.path(), "sleep 2")).unwrap();
+            let begun = Instant::now();
+            while session.feed.state.lock().unwrap().check().is_ok() {
+                assert!(begun.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }

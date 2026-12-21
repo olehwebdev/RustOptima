@@ -2,7 +2,27 @@ mod commands;
 mod optimizer;
 mod state;
 
+use optima_core::recorder::{self, Request};
 use tauri::Manager;
+
+/// Runs as the elevated frame recorder when the app was started as one
+/// (see [`optima_core::recorder`]) and returns the exit code. `None` on a
+/// normal start.
+pub fn run_recorder() -> Option<i32> {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let result = Request::from_args(&args)?
+        .and_then(|request| recorder::serve(&request, &commands::presentmon_path()?));
+    Some(match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("frame recorder: {e}");
+            1
+        }
+    })
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
