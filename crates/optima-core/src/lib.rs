@@ -11,8 +11,11 @@ pub mod config_file;
 pub mod error;
 pub mod game;
 pub mod history;
+pub mod launch_options;
 pub mod settings;
 pub mod system;
 pub mod tweaks;
+pub mod vdf;
+pub mod windows;
 
 pub use error::{Error, Result};

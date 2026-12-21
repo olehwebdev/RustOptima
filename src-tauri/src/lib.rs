@@ -15,6 +15,7 @@ pub fn run() {
             commands::system_info,
             commands::game_status,
             commands::list_tweaks,
+            commands::tweak_current_value,
             commands::apply_tweak,
             commands::undo_change,
             commands::undo_all,

@@ -41,7 +41,8 @@
     "gameClosed": "Rust закрито · готово",
     "gameRunning": "Rust запущено",
     "gameNotFound": "Rust не знайдено",
-    "checking": "Перевірка…"
+    "checking": "Перевірка…",
+    "steamRunning": "Steam запущено"
   },
   "overview": {
     "greeting": "Добрий вечір",
@@ -113,7 +114,7 @@
     "target": {
       "configValue": "конфіг клієнта · 1 значення",
       "launchOption": "Параметри запуску Steam",
-      "windows": "Налаштування Windows · через помічника"
+      "windows": "Налаштування Windows · без прав адміністратора"
     },
     "items": {
       "grass-distance": {
@@ -153,6 +154,18 @@
       "gameConfig": "Конфіг гри",
       "launchOption": "Параметри запуску",
       "windows": "Windows"
+    },
+    "closeSteam": "Закрийте Steam перед застосуванням: під час виходу він перезаписує параметри запуску.",
+    "values": {
+      "on": "Увімк",
+      "off": "Вимк",
+      "default": "Типово для Windows",
+      "disabled": "Вимкнено",
+      "balanced": "Збалансована",
+      "highPerformance": "Висока продуктивність",
+      "powerSaver": "Економія енергії",
+      "ultimate": "Максимальна продуктивність",
+      "flagOn": "увімк"
     }
   },
   "benchmark": {

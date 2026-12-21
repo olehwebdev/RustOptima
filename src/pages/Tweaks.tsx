@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 
-import { api, type Source, type Tweak } from "@/lib/api";
+import { api, resolve, type Source, type Tweak } from "@/lib/api";
+import { displayValue } from "@/lib/values";
 import { cn } from "@/lib/cn";
 import { useApp } from "@/store/app";
 import { Button } from "@/components/ui/Button";
@@ -116,7 +117,6 @@ export function Tweaks() {
         {selected && (
           <SidePanel
             tweak={selected}
-            before={history.data?.find((c) => c.tweakId === selected.id && c.status === "active")?.before}
             pending={checked.size}
             busy={apply.isPending}
             onApply={() => apply.mutate(checked.size ? [...checked] : [selected.id])}
@@ -160,17 +160,30 @@ function TweakRow(props: { tweak: Tweak; active: boolean; checked: boolean; sele
   );
 }
 
-function SidePanel(props: { tweak: Tweak; before?: string | null; pending: number; busy: boolean; onApply: () => void }) {
+function SidePanel(props: { tweak: Tweak; pending: number; busy: boolean; onApply: () => void }) {
   const { t } = useTranslation();
   const { tweak } = props;
   const a = tweak.action;
-  const [targetLabel, key, after] =
-    a.kind === "configValue"
-      ? [t("tweaks.target.configValue"), a.key, a.value]
-      : a.kind === "launchOption"
-        ? [t("tweaks.target.launchOption"), "launch", a.option]
-        : [t("tweaks.target.windows"), a.setting, "on"];
-  const before = props.before === undefined ? "…" : (props.before ?? t("tweaks.notSet"));
+  const targetLabel =
+    a.kind === "configValue" ? t("tweaks.target.configValue") : a.kind === "launchOption" ? t("tweaks.target.launchOption") : t("tweaks.target.windows");
+  let resolved: [string, string] | null = null;
+  try {
+    const [, key, value] = resolve(a);
+    resolved = [key, value];
+  } catch {
+    resolved = null;
+  }
+  const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
+  const current = useQuery({
+    queryKey: ["tweakValue", tweak.id, history.dataUpdatedAt],
+    queryFn: () => api.tweakCurrentValue(tweak.id),
+    enabled: resolved !== null,
+  });
+  const status = useQuery({ queryKey: ["gameStatus"], queryFn: api.gameStatus });
+  const steamWarning = a.kind === "launchOption" && status.data?.steamRunning;
+  const before = current.isError ? "—" : current.isPending ? "…" : resolved ? displayValue(resolved[0], current.data ?? null, t) : "—";
+  const after = resolved ? displayValue(resolved[0], resolved[1], t) : "—";
+  const key = resolved?.[0] ?? (a.kind === "windows" ? a.setting : "");
   return (
     <Card className="flex flex-col gap-3.5">
       <div className="text-xs text-fg-muted">{t("tweaks.selected")}</div>
@@ -185,7 +198,7 @@ function SidePanel(props: { tweak: Tweak; before?: string | null; pending: numbe
           <span>{targetLabel}</span>
         </div>
         <div className="tabular text-xs text-fg-muted">{key}</div>
-        <div className="tabular mt-1 flex items-center gap-2 text-sm">
+        <div className="tabular mt-1 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">{before}</span>
           <ArrowRight size={14} className="text-fg-muted" />
           <span className="text-lime">{after}</span>
@@ -197,6 +210,8 @@ function SidePanel(props: { tweak: Tweak; before?: string | null; pending: numbe
         </div>
         <p className="mb-0 mt-1 text-[13px]">{t("tweaks.measuredBody")}</p>
       </div>
+      {current.isError && <p className="m-0 text-xs text-bad">{String(current.error)}</p>}
+      {steamWarning && <p className="m-0 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{t("tweaks.closeSteam")}</p>}
       <div className="grow" />
       <div className="text-xs text-fg-muted">{t("tweaks.pending", { count: props.pending || 1 })}</div>
       <div className="flex gap-2">

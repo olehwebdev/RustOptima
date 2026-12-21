@@ -12,9 +12,12 @@ Early scaffold. What works today:
 
 - Desktop shell (Tauri 2) with the Overview, Tweaks, Benchmark, Auto-optimize, History and Labs screens, in English, Russian and Ukrainian.
 - Rust core (`crates/optima-core`): tweak catalog, game config file reader and writer, snapshot history with undo and undo-all, Steam library and install detection, "is the game running" check, benchmark statistics (average, 1% and 0.1% lows, stutters), settings with Labs tools off by default.
-- Applying and undoing **game config** tweaks writes the real `cfg/client.cfg`, with a read-back check and automatic restore on failure.
+- Applying and undoing tweaks writes for real, with a read-back check and automatic restore on failure:
+  - **Game config:** `cfg/client.cfg`, keeping every other line as it was.
+  - **Steam launch options:** `userdata/<account>/config/localconfig.vdf`, changing only our flag and refused while Steam runs, because Steam rewrites the file on exit.
+  - **Windows (no admin needed):** active power plan via `powercfg`, Game Mode and per-exe fullscreen optimizations under `HKEY_CURRENT_USER`.
 
-Not yet built: the elevated Windows helper (power plan, Game Mode and other Windows tweaks), Steam launch options writer, PresentMon frame capture, sensors, accounts and billing. Benchmark and Auto-optimize screens show sample data, and say so.
+Not yet built: the elevated helper for admin-only settings and CPU affinity, PresentMon frame capture, sensors, accounts and billing. Benchmark and Auto-optimize screens show sample data, and say so.
 
 The starter tweak catalog's config keys must be verified against the current game build before release; the real catalog will ship remotely and be versioned per game update.
 

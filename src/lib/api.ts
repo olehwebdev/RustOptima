@@ -18,9 +18,12 @@ export interface Tweak {
   affectsFps: boolean;
 }
 
+export type TargetKind = "gameConfig" | "launchOptions" | "windows";
+
 export interface Change {
   id: number;
   tweakId: string;
+  targetKind: TargetKind;
   target: string;
   key: string;
   before: string | null;
@@ -40,6 +43,7 @@ export interface SystemInfo {
 
 export interface GameStatus {
   running: boolean;
+  steamRunning: boolean;
   installDir: string | null;
 }
 
@@ -55,6 +59,7 @@ export const api = {
   systemInfo: () => call<SystemInfo>("system_info"),
   gameStatus: () => call<GameStatus>("game_status"),
   listTweaks: () => call<Tweak[]>("list_tweaks"),
+  tweakCurrentValue: (id: string) => call<string | null>("tweak_current_value", { id }),
   applyTweak: (id: string) => call<Change>("apply_tweak", { id }),
   undoChange: (id: number) => call<Change>("undo_change", { id }),
   undoAll: () => call<Change[]>("undo_all"),
@@ -83,7 +88,32 @@ const MOCK_TWEAKS: Tweak[] = [
   { id: "game-mode", source: "windows", action: { kind: "windows", setting: "gameMode" }, recommended: false, affectsFps: true },
 ];
 
-const mockConfig: Record<string, string> = { "grass.distance": "100" };
+const BALANCED = "381b4222-f694-41f0-9685-ff5bb260df2e";
+const HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+
+/** Mirrors `resolve` in crates/optima-core/src/history.rs. Throws for unsupported tweaks. */
+export function resolve(action: Action): [TargetKind, string, string] {
+  switch (action.kind) {
+    case "configValue":
+      return ["gameConfig", action.key, action.value];
+    case "launchOption": {
+      const [flag, ...rest] = action.option.split(" ");
+      return ["launchOptions", flag, rest.join(" ")];
+    }
+    case "windows": {
+      const map: Record<string, [string, string]> = {
+        highPerformancePowerPlan: ["powerPlan", HIGH_PERFORMANCE],
+        gameMode: ["gameMode", "1"],
+        disableFullscreenOptimizations: ["fullscreenOptimizations", "~ DISABLEDXMAXIMIZEDWINDOWEDMODE"],
+      };
+      const kv = map[action.setting];
+      if (!kv) throw "this kind of tweak is not supported yet: CPU affinity is set while the game runs; coming with the helper";
+      return ["windows", ...kv];
+    }
+  }
+}
+
+const mockConfig: Record<string, string> = { "gameConfig:grass.distance": "100", "windows:powerPlan": BALANCED };
 const mockHistory: Change[] = [];
 let mockSettings: Settings = { language: "en", labs: { tattooPainter: false, streamDrops: false }, steamRoot: null };
 
@@ -93,33 +123,41 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
     case "system_info":
       return { os: "Browser preview", cpu: null, cpuCores: navigator.hardwareConcurrency ?? 0, memoryGb: null, gpu: null, gpuMemoryGb: null } satisfies SystemInfo;
     case "game_status":
-      return { running: false, installDir: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rust" } satisfies GameStatus;
+      return { running: false, steamRunning: false, installDir: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rust" } satisfies GameStatus;
     case "list_tweaks":
       return MOCK_TWEAKS;
+    case "tweak_current_value": {
+      const tweak = MOCK_TWEAKS.find((t) => t.id === args.id);
+      if (!tweak) throw `unknown tweak: ${String(args.id)}`;
+      const [kind, key] = resolve(tweak.action);
+      return mockConfig[`${kind}:${key}`] ?? null;
+    }
     case "apply_tweak": {
       const tweak = MOCK_TWEAKS.find((t) => t.id === args.id);
       if (!tweak) throw `unknown tweak: ${String(args.id)}`;
-      if (tweak.action.kind !== "configValue") throw "this kind of tweak is not supported yet: launch options and Windows settings need the helper";
-      const { key, value } = tweak.action;
+      const [kind, key, value] = resolve(tweak.action);
+      const slot = `${kind}:${key}`;
       const change: Change = {
         id: mockHistory.length + 1,
         tweakId: tweak.id,
-        target: "client.cfg",
+        targetKind: kind,
+        target: kind,
         key,
-        before: mockConfig[key] ?? null,
+        before: mockConfig[slot] ?? null,
         after: value,
         appliedAt: Math.floor(Date.now() / 1000),
         status: "active",
       };
-      mockConfig[key] = value;
+      mockConfig[slot] = value;
       mockHistory.push(change);
       return change;
     }
     case "undo_change": {
       const change = mockHistory.find((c) => c.id === args.id);
       if (!change) throw `unknown change: ${String(args.id)}`;
-      if (change.before === null) delete mockConfig[change.key];
-      else mockConfig[change.key] = change.before;
+      const slot = `${change.targetKind}:${change.key}`;
+      if (change.before === null) delete mockConfig[slot];
+      else mockConfig[slot] = change.before;
       change.status = "undone";
       return change;
     }
