@@ -210,6 +210,9 @@ pub fn cpu_bound_percent(c: &Capture) -> Option<f64> {
 pub const COMMON_CAPS: &[f64] = &[30.0, 60.0, 75.0, 90.0, 120.0, 144.0, 165.0, 240.0];
 /// How close the held FPS must be to a known cap to count as that cap.
 pub const KNOWN_CAP_TOLERANCE: f64 = 0.02;
+/// Limiters jitter (Rust's by about ±1 ms at 60 FPS), so for a known cap
+/// frames only need to land within this share of the cap's frame time.
+pub const KNOWN_CAP_SPREAD: f64 = 0.10;
 
 /// Caps a run may be held at: [`COMMON_CAPS`], every `fps.*limit*` value in
 /// the game's config, and the display refresh rate (and half of it, for
@@ -263,10 +266,26 @@ pub fn detect_cap(c: &Capture, known_caps: &[f64]) -> Option<f64> {
     let matches_known = known_caps
         .iter()
         .any(|cap| (held_fps - cap).abs() <= cap * KNOWN_CAP_TOLERANCE);
-    let flat_and_idle = steady >= STEADY_SHARE
-        && (c.cpu_busy_ms.is_none() || matches_known)
-        && l.map_or(true, |l| l.gpu < CAP_SHARE * 100.0);
-    (waited || flat_and_idle).then(|| held_fps.round())
+    let gpu_idle = l.map_or(true, |l| l.gpu < CAP_SHARE * 100.0);
+    let flat_and_idle =
+        steady >= STEADY_SHARE && (c.cpu_busy_ms.is_none() || matches_known) && gpu_idle;
+    if waited || flat_and_idle {
+        return Some(held_fps.round());
+    }
+    // A jittery limiter: the average sits on a known cap and nearly all
+    // frames are near its frame time, even if few are within 3% of each other.
+    let n = c.frame_times_ms.len() as f64;
+    let avg_fps = 1000.0 * n / c.frame_times_ms.iter().sum::<f64>();
+    let jittery = known_caps.iter().find(|cap| {
+        let cap_ms = 1000.0 / **cap;
+        let near_cap = c
+            .frame_times_ms
+            .iter()
+            .filter(|ft| (**ft - cap_ms).abs() <= cap_ms * KNOWN_CAP_SPREAD)
+            .count() as f64;
+        (avg_fps - **cap).abs() <= **cap * KNOWN_CAP_TOLERANCE && near_cap / n >= STEADY_SHARE
+    });
+    jittery.filter(|_| gpu_idle).map(|cap| cap.round())
 }
 
 /// Shrinks a series to at most `n` points, keeping the slowest frame of each
@@ -614,6 +633,25 @@ mod tests {
         // Without frame times nothing can be matched.
         let mut untimed = parse_csv(CSV, CLIENT_PROCESS).unwrap();
         assert_eq!(exclude_background_frames(&mut untimed, &[3000.0]), 0);
+    }
+
+    #[test]
+    fn a_jittery_60_fps_limit_is_found() {
+        // Measured on a real PC: fps.limit 60 from the console, frames
+        // 16.7 ± 1 ms, the limiter's sleep counted as CPU busy.
+        let mut csv =
+            String::from("Application,SwapChainAddress,MsBetweenPresents,MsCPUBusy,MsGPUBusy\n");
+        for i in 0..1000 {
+            let ft = [15.7, 16.2, 16.7, 17.2, 17.7][i % 5];
+            csv += &format!("RustClient.exe,0xA,{ft},{},6.0\n", ft - 0.1);
+        }
+        let c = parse_csv(&csv, CLIENT_PROCESS).unwrap();
+        assert_eq!(limits(&c).unwrap().cpu, 100.0);
+        assert_eq!(detect_cap(&c, COMMON_CAPS), Some(60.0));
+        // The same jitter with a busy GPU is GPU-bound, not capped.
+        let gpu = csv.replace(",6.0\n", ",16.0\n");
+        let g = parse_csv(&gpu, CLIENT_PROCESS).unwrap();
+        assert_eq!(detect_cap(&g, COMMON_CAPS), None);
     }
 
     #[test]
