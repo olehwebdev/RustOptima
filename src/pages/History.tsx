@@ -4,6 +4,7 @@ import { Undo2 } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
+import { displayValue, SOURCE_BY_TARGET } from "@/lib/values";
 import { useApp } from "@/store/app";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -34,7 +35,7 @@ export function History() {
         }
       />
       <Card className="p-0">
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_90px_90px_80px_90px] gap-3 border-b border-line px-[18px] py-2.5 text-xs text-fg-muted">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_120px_80px_90px] gap-3 border-b border-line px-[18px] py-2.5 text-xs text-fg-muted">
           <span>{t("tweaks.tweak")}</span>
           <span>{t("history.target")}</span>
           <span>{t("history.before")}</span>
@@ -44,13 +45,13 @@ export function History() {
         </div>
         {rows.length === 0 && <div className="px-[18px] py-6 text-center text-[13px] text-fg-muted">{t("history.empty")}</div>}
         {rows.map((c) => (
-          <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_90px_90px_80px_90px] items-center gap-3 border-b border-line px-[18px] py-2.5 text-sm last:border-b-0">
+          <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_120px_80px_90px] items-center gap-3 border-b border-line px-[18px] py-2.5 text-sm last:border-b-0">
             <span className="truncate">{t(`tweaks.items.${c.tweakId}.name`)}</span>
-            <span className="tabular truncate text-xs text-fg-muted" title={c.target}>
-              {c.key}
+            <span className="truncate text-xs text-fg-muted" title={c.target}>
+              {t(`tweaks.filter.${SOURCE_BY_TARGET[c.targetKind]}`)} · <span className="tabular">{c.key}</span>
             </span>
-            <span className="tabular text-xs text-fg-muted">{c.before ?? t("tweaks.notSet")}</span>
-            <span className="tabular text-xs">{c.after}</span>
+            <span className="tabular truncate text-xs text-fg-muted">{displayValue(c.key, c.before, t)}</span>
+            <span className="tabular truncate text-xs">{displayValue(c.key, c.after, t)}</span>
             <span className="tabular text-xs text-fg-muted">{formatTime(c.appliedAt, i18n.language)}</span>
             {c.status === "active" ? (
               <button className="cursor-pointer text-right text-[13px] text-lime hover:underline" onClick={() => undo.mutate(c.id)}>

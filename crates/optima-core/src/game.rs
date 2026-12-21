@@ -11,6 +11,16 @@ pub const CLIENT_PROCESS: &str = "RustClient.exe";
 pub const STEAM_APP_ID: u32 = 252490;
 
 pub fn is_game_running() -> bool {
+    is_process_running(CLIENT_PROCESS)
+}
+
+/// Steam rewrites its user config on exit, so launch options are only
+/// written while it is closed.
+pub fn is_steam_running() -> bool {
+    is_process_running("steam.exe") || is_process_running("steam")
+}
+
+fn is_process_running(name: &str) -> bool {
     let Ok(mut sys) = System::new_with_specifics(
         RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
     ) else {
@@ -19,13 +29,24 @@ pub fn is_game_running() -> bool {
     sys.refresh_processes(ProcessesToUpdate::All, true);
     sys.processes()
         .values()
-        .any(|p| p.name().eq_ignore_ascii_case(CLIENT_PROCESS))
+        .any(|p| p.name().eq_ignore_ascii_case(name))
 }
 
-/// Default Steam folders to look in. The registry lookup
-/// (`HKCU\Software\Valve\Steam\SteamPath`) comes with the Windows helper.
+/// Steam folders to look in: the path Steam records in the registry, then
+/// the default install locations.
 pub fn default_steam_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hkcu = winreg::RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(path) = hkcu
+            .open_subkey(r"Software\Valve\Steam")
+            .and_then(|k| k.get_value::<String, _>("SteamPath"))
+        {
+            roots.push(PathBuf::from(path));
+        }
+    }
     for var in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Ok(base) = std::env::var(var) {
             roots.push(PathBuf::from(base).join("Steam"));
@@ -74,6 +95,11 @@ pub fn find_install(steam_roots: &[PathBuf]) -> Option<PathBuf> {
         .flat_map(|root| library_folders(root))
         .map(|lib| lib.join("steamapps").join("common").join("Rust"))
         .find(|p| p.is_dir())
+}
+
+/// The game's executable inside an install folder.
+pub fn client_exe(install: &Path) -> PathBuf {
+    install.join(CLIENT_PROCESS)
 }
 
 /// The client config file inside an install folder.

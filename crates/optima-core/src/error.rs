@@ -4,6 +4,14 @@ use thiserror::Error;
 pub enum Error {
     #[error("the game is running; close Rust before applying this change")]
     GameRunning,
+    #[error(
+        "Steam is running; close Steam first, or it will overwrite launch options when it exits"
+    )]
+    SteamRunning,
+    #[error("Steam's user config (localconfig.vdf) was not found")]
+    SteamConfigNotFound,
+    #[error("{0}")]
+    Invalid(String),
     #[error("the Rust install folder was not found")]
     GameNotFound,
     #[error("unknown tweak: {0}")]

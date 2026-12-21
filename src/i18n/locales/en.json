@@ -41,7 +41,8 @@
     "gameClosed": "Rust closed · ready",
     "gameRunning": "Rust running",
     "gameNotFound": "Rust not found",
-    "checking": "Checking…"
+    "checking": "Checking…",
+    "steamRunning": "Steam running"
   },
   "overview": {
     "greeting": "Good evening",
@@ -113,7 +114,7 @@
     "target": {
       "configValue": "client config · 1 value",
       "launchOption": "Steam launch options",
-      "windows": "Windows setting · via helper"
+      "windows": "Windows setting · no admin needed"
     },
     "items": {
       "grass-distance": {
@@ -153,6 +154,18 @@
       "gameConfig": "Game config",
       "launchOption": "Launch options",
       "windows": "Windows"
+    },
+    "closeSteam": "Close Steam before applying: it rewrites launch options when it exits.",
+    "values": {
+      "on": "On",
+      "off": "Off",
+      "default": "Windows default",
+      "disabled": "Disabled",
+      "balanced": "Balanced",
+      "highPerformance": "High performance",
+      "powerSaver": "Power saver",
+      "ultimate": "Ultimate performance",
+      "flagOn": "on"
     }
   },
   "benchmark": {

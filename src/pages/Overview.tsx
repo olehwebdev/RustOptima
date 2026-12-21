@@ -5,6 +5,7 @@ import { Check } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
+import { SOURCE_BY_TARGET } from "@/lib/values";
 import { fpsHistory, sparkAvg, sparkChanges, sparkHealth, sparkLow } from "@/lib/sample";
 import { useApp } from "@/store/app";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -184,7 +185,7 @@ function RecentChanges() {
             <span className={`size-[7px] shrink-0 rounded-full ${c.status === "active" ? "bg-good" : "bg-fg-muted"}`} />
             {t(`tweaks.items.${c.tweakId}.name`)}
           </span>
-          <span className="text-xs text-fg-muted">{t("tweaks.source.gameConfig")}</span>
+          <span className="text-xs text-fg-muted">{t(`tweaks.filter.${SOURCE_BY_TARGET[c.targetKind]}`)}</span>
           <span className="tabular text-xs text-fg-muted">{formatTime(c.appliedAt, i18n.language)}</span>
           {c.status === "active" ? (
             <button className="cursor-pointer text-right text-[13px] text-lime hover:underline" onClick={() => undo.mutate(c.id)}>

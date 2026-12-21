@@ -41,7 +41,8 @@
     "gameClosed": "Rust закрыт · готово",
     "gameRunning": "Rust запущен",
     "gameNotFound": "Rust не найден",
-    "checking": "Проверка…"
+    "checking": "Проверка…",
+    "steamRunning": "Steam запущен"
   },
   "overview": {
     "greeting": "Добрый вечер",
@@ -113,7 +114,7 @@
     "target": {
       "configValue": "конфиг клиента · 1 значение",
       "launchOption": "Параметры запуска Steam",
-      "windows": "Настройка Windows · через помощника"
+      "windows": "Настройка Windows · без прав администратора"
     },
     "items": {
       "grass-distance": {
@@ -153,6 +154,18 @@
       "gameConfig": "Конфиг игры",
       "launchOption": "Параметры запуска",
       "windows": "Windows"
+    },
+    "closeSteam": "Закройте Steam перед применением: при выходе он перезаписывает параметры запуска.",
+    "values": {
+      "on": "Вкл",
+      "off": "Выкл",
+      "default": "По умолчанию Windows",
+      "disabled": "Отключено",
+      "balanced": "Сбалансированная",
+      "highPerformance": "Высокая производительность",
+      "powerSaver": "Экономия энергии",
+      "ultimate": "Максимальная производительность",
+      "flagOn": "вкл"
     }
   },
   "benchmark": {

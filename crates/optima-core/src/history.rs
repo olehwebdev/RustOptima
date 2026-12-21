@@ -5,6 +5,9 @@
 //! 2. snapshot the current value into the history,
 //! 3. write the new value,
 //! 4. read it back; on a mismatch restore the snapshot and fail.
+//!
+//! Each change records which [`TargetKind`] it wrote to, so undo goes back
+//! to the same place: the game config, Steam launch options or Windows.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,8 +15,40 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::config_file::ConfigFile;
+use crate::launch_options::split_option;
 use crate::tweaks::{Action, Tweak};
+use crate::windows::setting_key_value;
 use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetKind {
+    #[default]
+    GameConfig,
+    LaunchOptions,
+    Windows,
+}
+
+/// Where a tweak writes, and the key and value it writes there.
+pub fn resolve(action: &Action) -> Result<(TargetKind, &'static str, &'static str)> {
+    match action {
+        Action::ConfigValue { key, value } => Ok((TargetKind::GameConfig, key, value)),
+        Action::LaunchOption { option } => {
+            let (flag, value) = split_option(option);
+            Ok((TargetKind::LaunchOptions, flag, value))
+        }
+        Action::Windows { setting } => {
+            let (key, value) = setting_key_value(*setting)?;
+            Ok((TargetKind::Windows, key, value))
+        }
+    }
+}
+
+/// Hands out the target for each kind. The app builds the real ones lazily,
+/// so a missing Steam config only fails launch-option tweaks.
+pub trait Targets {
+    fn get(&self, kind: TargetKind) -> Result<&dyn Target>;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +62,8 @@ pub enum ChangeStatus {
 pub struct Change {
     pub id: u64,
     pub tweak_id: String,
+    #[serde(default)]
+    pub target_kind: TargetKind,
     pub target: String,
     pub key: String,
     /// Value before the change; `None` if the key was not set.
@@ -103,24 +140,27 @@ impl History {
         self.changes.iter().rev()
     }
 
+    /// The value a tweak's key has right now, for the before/after preview.
+    pub fn current(tweak: &Tweak, targets: &dyn Targets) -> Result<Option<String>> {
+        let (kind, key, _) = resolve(&tweak.action)?;
+        targets.get(kind)?.read(key)
+    }
+
     pub fn apply(
         &mut self,
         tweak: &Tweak,
-        target: &dyn Target,
+        targets: &dyn Targets,
         game_running: bool,
     ) -> Result<Change> {
         if game_running {
             return Err(Error::GameRunning);
         }
-        let Action::ConfigValue { key, value } = &tweak.action else {
-            return Err(Error::Unsupported(
-                "launch options and Windows settings need the helper",
-            ));
-        };
+        let (kind, key, value) = resolve(&tweak.action)?;
+        let target = targets.get(kind)?;
         let before = target.read(key)?;
         target.write(key, Some(value))?;
         let found = target.read(key)?;
-        if found.as_deref() != Some(*value) {
+        if found.as_deref() != Some(value) {
             target.write(key, before.as_deref())?;
             return Err(Error::VerifyFailed {
                 key: key.to_string(),
@@ -132,6 +172,7 @@ impl History {
         let change = Change {
             id: self.next_id,
             tweak_id: tweak.id.to_string(),
+            target_kind: kind,
             target: target.name(),
             key: key.to_string(),
             before,
@@ -144,7 +185,7 @@ impl History {
         Ok(change)
     }
 
-    pub fn undo(&mut self, id: u64, target: &dyn Target, game_running: bool) -> Result<Change> {
+    pub fn undo(&mut self, id: u64, targets: &dyn Targets, game_running: bool) -> Result<Change> {
         if game_running {
             return Err(Error::GameRunning);
         }
@@ -156,7 +197,9 @@ impl History {
         if change.status == ChangeStatus::Undone {
             return Err(Error::AlreadyUndone(id));
         }
-        target.write(&change.key, change.before.as_deref())?;
+        targets
+            .get(change.target_kind)?
+            .write(&change.key, change.before.as_deref())?;
         change.status = ChangeStatus::Undone;
         let out = change.clone();
         self.persist()?;
@@ -165,14 +208,14 @@ impl History {
 
     /// Undoes every active change, newest first, so stacked changes to the
     /// same key unwind to the original value.
-    pub fn undo_all(&mut self, target: &dyn Target, game_running: bool) -> Result<Vec<Change>> {
+    pub fn undo_all(&mut self, targets: &dyn Targets, game_running: bool) -> Result<Vec<Change>> {
         let ids: Vec<u64> = self
             .changes()
             .filter(|c| c.status == ChangeStatus::Active)
             .map(|c| c.id)
             .collect();
         ids.into_iter()
-            .map(|id| self.undo(id, target, game_running))
+            .map(|id| self.undo(id, targets, game_running))
             .collect()
     }
 }
@@ -187,75 +230,149 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch_options::SteamLaunchOptions;
     use crate::tweaks;
+    use crate::windows::fake::FakeBackend;
+    use crate::windows::{WindowsTarget, HIGH_PERFORMANCE_SCHEME};
 
-    fn setup(initial: &str) -> (tempfile::TempDir, GameConfig, History) {
+    const BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+
+    struct TestTargets {
+        _dir: tempfile::TempDir,
+        game: GameConfig,
+        steam: SteamLaunchOptions,
+        windows: WindowsTarget<FakeBackend>,
+    }
+
+    impl Targets for TestTargets {
+        fn get(&self, kind: TargetKind) -> Result<&dyn Target> {
+            Ok(match kind {
+                TargetKind::GameConfig => &self.game,
+                TargetKind::LaunchOptions => &self.steam,
+                TargetKind::Windows => &self.windows,
+            })
+        }
+    }
+
+    fn setup(initial_cfg: &str) -> (TestTargets, History) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cfg/client.cfg");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, initial).unwrap();
+        std::fs::write(&path, initial_cfg).unwrap();
+        let vdf = dir.path().join("localconfig.vdf");
+        std::fs::write(&vdf, "\"UserLocalConfigStore\"\n{\n}\n").unwrap();
+        let backend = FakeBackend::default();
+        *backend.scheme.lock().unwrap() = BALANCED.into();
         let history = History::load(&dir.path().join("history.json")).unwrap();
-        (dir, GameConfig { path }, history)
+        let targets = TestTargets {
+            game: GameConfig { path },
+            steam: SteamLaunchOptions {
+                path: vdf,
+                steam_running: false,
+            },
+            windows: WindowsTarget {
+                backend,
+                game_exe: Some(dir.path().join("RustClient.exe")),
+            },
+            _dir: dir,
+        };
+        (targets, history)
+    }
+
+    fn tweak(id: &str) -> Tweak {
+        tweaks::find(id).unwrap()
     }
 
     #[test]
     fn apply_then_undo_restores_the_file() {
         let original = "// mine\ngrass.distance \"100\"\n";
-        let (_dir, target, mut history) = setup(original);
-        let tweak = tweaks::find("grass-distance").unwrap();
-
-        let change = history.apply(&tweak, &target, false).unwrap();
+        let (t, mut history) = setup(original);
+        let change = history.apply(&tweak("grass-distance"), &t, false).unwrap();
         assert_eq!(change.before.as_deref(), Some("100"));
         assert_eq!(
-            target.read("grass.distance").unwrap().as_deref(),
+            t.game.read("grass.distance").unwrap().as_deref(),
             Some("60")
         );
 
-        history.undo(change.id, &target, false).unwrap();
-        assert_eq!(std::fs::read_to_string(&target.path).unwrap(), original);
+        history.undo(change.id, &t, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&t.game.path).unwrap(), original);
         assert!(matches!(
-            history.undo(change.id, &target, false),
+            history.undo(change.id, &t, false),
             Err(Error::AlreadyUndone(_))
         ));
     }
 
     #[test]
     fn undo_removes_a_key_that_did_not_exist() {
-        let (_dir, target, mut history) = setup("");
-        let tweak = tweaks::find("motion-blur").unwrap();
-        let change = history.apply(&tweak, &target, false).unwrap();
+        let (t, mut history) = setup("");
+        let change = history.apply(&tweak("motion-blur"), &t, false).unwrap();
         assert_eq!(change.before, None);
-        history.undo_all(&target, false).unwrap();
-        assert_eq!(target.read("effects.motionblur").unwrap(), None);
+        history.undo_all(&t, false).unwrap();
+        assert_eq!(t.game.read("effects.motionblur").unwrap(), None);
     }
 
     #[test]
     fn refuses_while_the_game_runs() {
-        let (_dir, target, mut history) = setup("");
-        let tweak = tweaks::find("grass-distance").unwrap();
+        let (t, mut history) = setup("");
         assert!(matches!(
-            history.apply(&tweak, &target, true),
+            history.apply(&tweak("grass-distance"), &t, true),
             Err(Error::GameRunning)
         ));
     }
 
     #[test]
     fn history_survives_a_restart() {
-        let (dir, target, mut history) = setup("");
-        history
-            .apply(&tweaks::find("grass-distance").unwrap(), &target, false)
-            .unwrap();
-        let reloaded = History::load(&dir.path().join("history.json")).unwrap();
+        let (t, mut history) = setup("");
+        history.apply(&tweak("grass-distance"), &t, false).unwrap();
+        let reloaded = History::load(&t._dir.path().join("history.json")).unwrap();
         assert_eq!(reloaded.changes().count(), 1);
     }
 
     #[test]
-    fn windows_tweaks_are_not_supported_yet() {
-        let (_dir, target, mut history) = setup("");
-        let tweak = tweaks::find("power-plan").unwrap();
+    fn launch_option_apply_and_undo() {
+        let (t, mut history) = setup("");
+        let gc = tweak("gc-buffer");
+        assert_eq!(History::current(&gc, &t).unwrap(), None);
+        let change = history.apply(&gc, &t, false).unwrap();
+        assert_eq!(change.target_kind, TargetKind::LaunchOptions);
+        assert_eq!(History::current(&gc, &t).unwrap().as_deref(), Some("4096"));
+        history.undo(change.id, &t, false).unwrap();
+        assert_eq!(History::current(&gc, &t).unwrap(), None);
+    }
+
+    #[test]
+    fn windows_settings_apply_and_undo() {
+        let (t, mut history) = setup("");
+        let plan = history.apply(&tweak("power-plan"), &t, false).unwrap();
+        assert_eq!(plan.before.as_deref(), Some(BALANCED));
+        assert_eq!(
+            *t.windows.backend.scheme.lock().unwrap(),
+            HIGH_PERFORMANCE_SCHEME
+        );
+        history.apply(&tweak("game-mode"), &t, false).unwrap();
+        history.apply(&tweak("fullscreen-opt"), &t, false).unwrap();
+
+        history.undo_all(&t, false).unwrap();
+        assert_eq!(*t.windows.backend.scheme.lock().unwrap(), BALANCED);
+        assert!(t.windows.backend.reg.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn affinity_is_not_supported_yet() {
+        let (t, mut history) = setup("");
         assert!(matches!(
-            history.apply(&tweak, &target, false),
+            history.apply(&tweak("cache-cores"), &t, false),
             Err(Error::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn old_history_files_default_to_game_config() {
+        let json = r#"{"next_id":1,"changes":[{"id":1,"tweakId":"grass-distance","target":"x","key":"grass.distance","before":null,"after":"60","appliedAt":0,"status":"active"}]}"#;
+        let h: History = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            h.changes().next().unwrap().target_kind,
+            TargetKind::GameConfig
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! Commands the UI calls through `invoke`. Each returns plain JSON.
 
-use optima_core::history::Change;
+use optima_core::history::{Change, History};
 use optima_core::settings::Settings;
 use optima_core::system::SystemInfo;
 use optima_core::tweaks::Tweak;
@@ -14,6 +14,7 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct GameStatus {
     running: bool,
+    steam_running: bool,
     install_dir: Option<String>,
 }
 
@@ -26,6 +27,7 @@ pub async fn system_info() -> SystemInfo {
 pub fn game_status(state: State<'_, AppState>) -> GameStatus {
     GameStatus {
         running: game::is_game_running(),
+        steam_running: game::is_steam_running(),
         install_dir: state.install_dir().map(|p| p.display().to_string()),
     }
 }
@@ -35,30 +37,37 @@ pub fn list_tweaks() -> Vec<Tweak> {
     tweaks::catalog()
 }
 
+/// The current value of a tweak's setting, for the before/after preview.
+#[tauri::command]
+pub fn tweak_current_value(state: State<'_, AppState>, id: String) -> Result<Option<String>> {
+    let tweak = tweaks::find(&id).ok_or(Error::UnknownTweak(id))?;
+    History::current(&tweak, &state.targets())
+}
+
 #[tauri::command]
 pub fn apply_tweak(state: State<'_, AppState>, id: String) -> Result<Change> {
     let tweak = tweaks::find(&id).ok_or(Error::UnknownTweak(id))?;
-    let target = state.game_config()?;
+    let targets = state.targets();
     let running = game::is_game_running();
     state
         .history
         .lock()
         .unwrap()
-        .apply(&tweak, &target, running)
+        .apply(&tweak, &targets, running)
 }
 
 #[tauri::command]
 pub fn undo_change(state: State<'_, AppState>, id: u64) -> Result<Change> {
-    let target = state.game_config()?;
+    let targets = state.targets();
     let running = game::is_game_running();
-    state.history.lock().unwrap().undo(id, &target, running)
+    state.history.lock().unwrap().undo(id, &targets, running)
 }
 
 #[tauri::command]
 pub fn undo_all(state: State<'_, AppState>) -> Result<Vec<Change>> {
-    let target = state.game_config()?;
+    let targets = state.targets();
     let running = game::is_game_running();
-    state.history.lock().unwrap().undo_all(&target, running)
+    state.history.lock().unwrap().undo_all(&targets, running)
 }
 
 #[tauri::command]
