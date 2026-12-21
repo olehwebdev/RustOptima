@@ -85,6 +85,14 @@ impl Capture {
 /// Parses PresentMon CSV output, keeping only frames of `process`.
 /// Columns are found by name, so 1.x, 2.x and current layouts all work.
 pub fn parse_csv(text: &str, process: &str) -> Result<Capture> {
+    parse_csv_between(text, process, None)
+}
+
+/// [`parse_csv`], keeping only frames that started between two performance
+/// counter times. The time filter comes before the busiest swap chain is
+/// picked: the game gets a new swap chain each time it starts, and one from
+/// before a restart must not win over the one being recorded.
+fn parse_csv_between(text: &str, process: &str, span: Option<(f64, f64)>) -> Result<Capture> {
     // PresentMon 2 writes a UTF-8 byte order mark before the header.
     let text = text.trim_start_matches('\u{feff}');
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
@@ -107,14 +115,21 @@ pub fn parse_csv(text: &str, process: &str) -> Result<Capture> {
     let gpu = col(&["MsGPUBusy", "GPUBusy"]);
     let cpu = col(&["MsCPUBusy", "CPUBusy"]);
     let qpc = col(&["CPUStartQPCTimeInMs"]);
+    let pid = col(&["ProcessID"]);
 
-    // Group by swap chain and keep the one with the most frames: launchers
-    // and overlays can present from the same process.
-    let mut chains: Vec<(String, Capture, [bool; 3])> = Vec::new();
+    // Group by process and swap chain and keep the one with the most frames:
+    // launchers and overlays can present from the same process.
+    let mut chains: Vec<((String, String), Capture, [bool; 3])> = Vec::new();
     for line in lines {
         let f: Vec<&str> = line.split(',').map(str::trim).collect();
         if !f.get(app).is_some_and(|a| a.eq_ignore_ascii_case(process)) {
             continue;
+        }
+        if let Some((from, to)) = span {
+            let start = qpc.and_then(|i| f.get(i)).and_then(|v| v.parse().ok());
+            if !start.is_some_and(|t: f64| t >= from && t <= to) {
+                continue;
+            }
         }
         let Some(ft) = f
             .get(frame)
@@ -123,7 +138,8 @@ pub fn parse_csv(text: &str, process: &str) -> Result<Capture> {
         else {
             continue;
         };
-        let key = swap.and_then(|i| f.get(i)).unwrap_or(&"").to_string();
+        let text = |col: Option<usize>| col.and_then(|i| f.get(i)).unwrap_or(&"").to_string();
+        let key = (text(pid), text(swap));
         let idx = match chains.iter().position(|(k, ..)| *k == key) {
             Some(i) => i,
             None => {
@@ -336,6 +352,16 @@ pub struct Report {
     pub excluded_frames: usize,
     /// Frame times for the chart, downsampled.
     pub frame_times_ms: Vec<f32>,
+}
+
+impl Report {
+    /// The game was in the background for half the recording or more, so it
+    /// measured the background limiter, not the PC. Same rule as
+    /// `mostlyUnfocused` in src/lib/benchmarks.ts.
+    pub fn mostly_unfocused(&self) -> bool {
+        self.unfocused_s
+            .is_some_and(|s| s.saturating_mul(2) >= self.duration_s)
+    }
 }
 
 impl Report {
@@ -651,10 +677,7 @@ impl LiveSession {
 /// growing: a last line without its newline is ignored.
 pub fn window(text: &str, t0: f64, t1: f64) -> Option<Capture> {
     let complete = &text[..text.rfind('\n').map_or(0, |i| i + 1)];
-    let mut c = parse_csv(complete, CLIENT_PROCESS).ok()?;
-    c.qpc_ms.as_ref()?;
-    c.retain_frames(|t| t >= t0 && t <= t1);
-    (!c.frame_times_ms.is_empty()).then_some(c)
+    parse_csv_between(complete, CLIENT_PROCESS, Some((t0, t1))).ok()
 }
 
 impl Drop for LiveSession {
@@ -755,6 +778,24 @@ mod tests {
             csv += &format!("RustClient.exe,0xA,{}.0000,{ft},4.0,9.5\n", 1000 + 10 * i);
         }
         parse_csv(&csv, CLIENT_PROCESS).unwrap()
+    }
+
+    #[test]
+    fn a_window_after_a_restart_uses_the_new_swap_chain() {
+        let mut csv = String::from(
+            "Application,ProcessID,SwapChainAddress,CPUStartQPCTimeInMs,MsBetweenPresents\n",
+        );
+        // A long session before the restart, a short one after it. The new
+        // chain can even get the old address.
+        for (pid, chain, from, n) in [(1, "0xA", 0, 9000), (2, "0xB", 200_000, 500)] {
+            for i in 0..n {
+                csv += &format!("RustClient.exe,{pid},{chain},{}.0,10.0\n", from + 10 * i);
+            }
+        }
+        let c = window(&csv, 201_000.0, 202_000.0).unwrap();
+        assert_eq!(c.frame_times_ms.len(), 101);
+        let c = window(&csv.replace("0xB", "0xA"), 201_000.0, 202_000.0).unwrap();
+        assert_eq!(c.frame_times_ms.len(), 101);
     }
 
     #[test]
