@@ -83,6 +83,8 @@ export interface Report {
   fpsCap?: number | null;
   /** Seconds the game was not in the foreground while recording. */
   unfocusedS?: number | null;
+  /** Frames left out because the game was in the background then. */
+  excludedFrames?: number;
   frameTimesMs: number[];
 }
 
@@ -104,7 +106,7 @@ export const api = {
   systemInfo: () => call<SystemInfo>("system_info"),
   gameStatus: () => call<GameStatus>("game_status"),
   scanPc: () => call<ScanReport>("scan_pc"),
-  runBenchmark: (seconds: number) => call<Report>("run_benchmark", { seconds }),
+  runBenchmark: (seconds: number, displayHz?: number) => call<Report>("run_benchmark", { seconds, displayHz: displayHz ?? null }),
   listBenchmarks: () => call<Report[]>("list_benchmarks"),
   listTweaks: () => call<Tweak[]>("list_tweaks"),
   tweakCurrentValue: (id: string) => call<string | null>("tweak_current_value", { id }),

@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { SOURCE_BY_TARGET } from "@/lib/values";
 import { useScan } from "@/lib/scan";
-import { useBenchmarks } from "@/lib/benchmarks";
+import { mostlyUnfocused, useBenchmarks } from "@/lib/benchmarks";
 import { healthSummary } from "@/pages/System";
 import { fpsHistory, sparkAvg, sparkChanges, sparkHealth, sparkLow } from "@/lib/sample";
 import { useApp } from "@/store/app";
@@ -27,7 +27,8 @@ export function Overview() {
   const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
   const active = history.data?.filter((c) => c.status === "active").length ?? 0;
   const scan = useScan();
-  const runs = useBenchmarks().data ?? [];
+  // Runs taken mostly in the background don't describe the PC.
+  const runs = (useBenchmarks().data ?? []).filter((r) => !mostlyUnfocused(r));
   const [latest, prev] = runs;
   // Oldest to newest, for charts; sample data until there are two real runs.
   const real = runs.length >= 2 ? [...runs].reverse() : null;

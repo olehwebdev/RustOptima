@@ -50,6 +50,27 @@ pub fn game_has_focus() -> Option<bool> {
     }
 }
 
+/// The system performance counter in milliseconds, the clock PresentMon
+/// writes with `--qpc_time_ms`. `None` off Windows.
+pub fn qpc_ms() -> Option<f64> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Performance::{
+            QueryPerformanceCounter, QueryPerformanceFrequency,
+        };
+        let (mut count, mut freq) = (0i64, 0i64);
+        // SAFETY: both are valid out pointers.
+        let ok = unsafe {
+            QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut freq) != 0
+        };
+        (ok && freq > 0).then(|| count as f64 * 1000.0 / freq as f64)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Steam rewrites its user config on exit, so launch options are only
 /// written while it is closed.
 pub fn is_steam_running() -> bool {
