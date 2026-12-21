@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { SOURCE_BY_TARGET } from "@/lib/values";
 import { useScan } from "@/lib/scan";
+import { useBenchmarks } from "@/lib/benchmarks";
 import { healthSummary } from "@/pages/System";
 import { fpsHistory, sparkAvg, sparkChanges, sparkHealth, sparkLow } from "@/lib/sample";
 import { useApp } from "@/store/app";
@@ -26,6 +27,15 @@ export function Overview() {
   const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
   const active = history.data?.filter((c) => c.status === "active").length ?? 0;
   const scan = useScan();
+  const runs = useBenchmarks().data ?? [];
+  const [latest, prev] = runs;
+  // Oldest to newest, for charts; sample data until there are two real runs.
+  const real = runs.length >= 2 ? [...runs].reverse() : null;
+  const delta = (now?: number, before?: number) =>
+    now === undefined ? null : before === undefined ? <Chip>{t("benchmark.first")}</Chip> : (() => {
+      const d = Math.round(now - before);
+      return <Chip tone={d >= 0 ? "good" : "bad"}>{t("benchmark.vsPrev", { arrow: d >= 0 ? "▲" : "▼", n: Math.abs(d) })}</Chip>;
+    })();
   const health = scan.data ? healthSummary(scan.data, t) : null;
 
   return (
@@ -50,23 +60,23 @@ export function Overview() {
       <div className="grid grid-cols-4 gap-3">
         <StatCard
           label={t("overview.avgFps")}
-          value={118}
+          value={latest ? Math.round(latest.avgFps) : 118}
           unit={t("common.fps")}
           footer={
             <>
-              <Chip tone="good">{t("overview.vsInstall", { n: 22 })}</Chip>
-              <Sparkline values={sparkAvg} />
+              {delta(latest?.avgFps, prev?.avgFps) ?? <Chip>{t("common.sampleData")}</Chip>}
+              <Sparkline values={real ? real.map((r) => r.avgFps) : sparkAvg} />
             </>
           }
         />
         <StatCard
           label={t("overview.low1")}
-          value={71}
+          value={latest ? Math.round(latest.low1Fps) : 71}
           unit={t("common.fps")}
           footer={
             <>
-              <Chip tone="good">▲ 14</Chip>
-              <Sparkline values={sparkLow} />
+              {delta(latest?.low1Fps, prev?.low1Fps) ?? <Chip>{t("common.sampleData")}</Chip>}
+              <Sparkline values={real ? real.map((r) => r.low1Fps) : sparkLow} />
             </>
           }
         />
@@ -98,7 +108,7 @@ export function Overview() {
         <Card>
           <CardHeader
             title={t("overview.fpsOverTime")}
-            note={`${t("overview.fpsOverTimeNote")} · ${t("common.sampleData")}`}
+            note={real ? t("overview.fpsOverTimeNote") : `${t("overview.fpsOverTimeNote")} · ${t("common.sampleData")}`}
             aside={
               <div className="flex gap-4 text-[13px]">
                 <span className="border-b-[1.5px] border-fg pb-1">{t("overview.average")}</span>
@@ -107,7 +117,7 @@ export function Overview() {
               </div>
             }
           />
-          <AreaChart values={fpsHistory} height={196} label={t("overview.fpsOverTime")} />
+          <AreaChart values={real ? real.map((r) => r.avgFps) : fpsHistory} height={196} label={t("overview.fpsOverTime")} />
         </Card>
         <DoNext />
       </div>

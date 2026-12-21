@@ -7,6 +7,7 @@
 //! - Every change is snapshotted before it is written and can be undone.
 
 pub mod bench;
+pub mod capture;
 pub mod config_file;
 pub mod error;
 pub mod game;
