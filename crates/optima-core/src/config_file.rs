@@ -82,6 +82,14 @@ impl ConfigFile {
         Ok(())
     }
 
+    /// Every `key "value"` entry, in file order.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.lines.iter().filter_map(|l| match l {
+            Line::Entry { key, value, .. } => Some((key.as_str(), value.as_str())),
+            Line::Other(_) => None,
+        })
+    }
+
     pub fn get(&self, key: &str) -> Option<&str> {
         self.lines.iter().rev().find_map(|l| match l {
             Line::Entry { key: k, value, .. } if k.eq_ignore_ascii_case(key) => {

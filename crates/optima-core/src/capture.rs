@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::bench::{frame_stats, FrameStats};
+use crate::config_file::ConfigFile;
 use crate::game::{self, CLIENT_PROCESS};
 use crate::{Error, Result};
 
@@ -158,10 +159,42 @@ pub fn cpu_bound_percent(c: &Capture) -> Option<f64> {
     limits(c).map(|l| l.cpu)
 }
 
-/// The FPS a run was held at, when it looks capped: most frames waited, or
-/// frame times sit flat at one value while the GPU is mostly idle (no CPU
-/// busy column). A capped run says nothing about CPU vs GPU.
-pub fn detect_cap(c: &Capture) -> Option<f64> {
+/// Frame rates games and displays commonly cap at, including Rust's own
+/// 30 FPS limit for a game in the background.
+pub const COMMON_CAPS: &[f64] = &[30.0, 60.0, 75.0, 90.0, 120.0, 144.0, 165.0, 240.0];
+/// How close the held FPS must be to a known cap to count as that cap.
+pub const KNOWN_CAP_TOLERANCE: f64 = 0.02;
+
+/// Caps a run may be held at: [`COMMON_CAPS`], every `fps.*limit*` value in
+/// the game's config, and the display refresh rate (and half of it, for
+/// V-Sync that misses every other refresh).
+pub fn known_caps(cfg: Option<&ConfigFile>, display_hz: Option<u32>) -> Vec<f64> {
+    let mut caps = COMMON_CAPS.to_vec();
+    if let Some(cfg) = cfg {
+        caps.extend(
+            cfg.entries()
+                .filter(|(k, _)| {
+                    let k = k.to_ascii_lowercase();
+                    k.starts_with("fps.") && k.contains("limit")
+                })
+                .filter_map(|(_, v)| v.parse::<f64>().ok())
+                .filter(|v| *v > 0.0),
+        );
+    }
+    if let Some(hz) = display_hz.filter(|hz| *hz > 0) {
+        caps.push(f64::from(hz));
+        caps.push(f64::from(hz) / 2.0);
+    }
+    caps
+}
+
+/// The FPS a run was held at, when it looks capped. A capped run says
+/// nothing about CPU vs GPU. Either most frames waited with CPU and GPU
+/// idle, or frame times sit flat while the GPU is mostly idle and either
+/// the flat rate matches one of `known_caps` or there are no CPU busy times.
+/// The known-cap check matters because some limiters, Rust's included,
+/// sleep inside the frame, which PresentMon counts as CPU busy time.
+pub fn detect_cap(c: &Capture, known_caps: &[f64]) -> Option<f64> {
     let l = limits(c);
     let mut sorted = c.frame_times_ms.clone();
     sorted.sort_by(f64::total_cmp);
@@ -174,16 +207,20 @@ pub fn detect_cap(c: &Capture) -> Option<f64> {
         .collect();
     let steady = near.len() as f64 / c.frame_times_ms.len() as f64;
     let waited = l.is_some_and(|l| l.waiting >= CAP_SHARE * 100.0);
-    let flat_and_idle = steady >= STEADY_SHARE
-        && c.cpu_busy_ms.is_none()
-        && l.map_or(true, |l| l.gpu < CAP_SHARE * 100.0);
     // The mean of the frames around the median is the steadiest estimate.
     let held_ms = if near.is_empty() {
         median
     } else {
         near.iter().sum::<f64>() / near.len() as f64
     };
-    (waited || flat_and_idle).then(|| (1000.0 / held_ms).round())
+    let held_fps = 1000.0 / held_ms;
+    let matches_known = known_caps
+        .iter()
+        .any(|cap| (held_fps - cap).abs() <= cap * KNOWN_CAP_TOLERANCE);
+    let flat_and_idle = steady >= STEADY_SHARE
+        && (c.cpu_busy_ms.is_none() || matches_known)
+        && l.map_or(true, |l| l.gpu < CAP_SHARE * 100.0);
+    (waited || flat_and_idle).then(|| held_fps.round())
 }
 
 /// Shrinks a series to at most `n` points, keeping the slowest frame of each
@@ -230,7 +267,12 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn from_capture(c: &Capture, started_at: u64, duration_s: u32) -> Result<Self> {
+    pub fn from_capture(
+        c: &Capture,
+        started_at: u64,
+        duration_s: u32,
+        known_caps: &[f64],
+    ) -> Result<Self> {
         let FrameStats {
             frames,
             avg_fps,
@@ -255,7 +297,7 @@ impl Report {
             waiting_percent: limits
                 .filter(|_| c.cpu_busy_ms.is_some())
                 .map(|l| l.waiting),
-            fps_cap: detect_cap(c),
+            fps_cap: detect_cap(c, known_caps),
             unfocused_s: None,
             frame_times_ms: downsample_max(&c.frame_times_ms, CHART_POINTS),
         })
@@ -317,9 +359,10 @@ pub fn presentmon_args(seconds: u32, csv: &Path) -> Vec<String> {
     .collect()
 }
 
-/// Runs one capture and returns the report. Blocks for `seconds` plus
+/// Runs one capture and returns the report. `known_caps` comes from
+/// [`known_caps`]. Blocks for `seconds` plus
 /// start-up time, so call it off the UI thread.
-pub fn run(presentmon: &Path, seconds: u32, work_dir: &Path) -> Result<Report> {
+pub fn run(presentmon: &Path, seconds: u32, work_dir: &Path, known_caps: &[f64]) -> Result<Report> {
     if !presentmon.is_file() {
         return Err(Error::Invalid(format!(
             "PresentMon was not found at {}",
@@ -362,7 +405,7 @@ pub fn run(presentmon: &Path, seconds: u32, work_dir: &Path) -> Result<Report> {
     let capture = parse_csv(&text, CLIENT_PROCESS)
         .map_err(|e| Error::Invalid(format!("{e} (raw capture kept at {})", csv.display())))?;
     let _ = std::fs::remove_file(&csv);
-    let mut report = Report::from_capture(&capture, started_at, seconds)?;
+    let mut report = Report::from_capture(&capture, started_at, seconds, known_caps)?;
     if samples > 0 {
         let poll_s = FOCUS_POLL.as_secs_f64();
         report.unfocused_s = Some((f64::from(unfocused) * poll_s).round() as u32);
@@ -419,8 +462,8 @@ mod tests {
         let c = parse_csv(&frames(100, 16.7, 5.0, 4.0), CLIENT_PROCESS).unwrap();
         let l = limits(&c).unwrap();
         assert_eq!((l.cpu, l.gpu, l.waiting), (0.0, 0.0, 100.0));
-        assert_eq!(detect_cap(&c), Some(60.0));
-        let r = Report::from_capture(&c, 1, 30).unwrap();
+        assert_eq!(detect_cap(&c, COMMON_CAPS), Some(60.0));
+        let r = Report::from_capture(&c, 1, 30, COMMON_CAPS).unwrap();
         assert_eq!(r.fps_cap, Some(60.0));
         assert_eq!(r.waiting_percent, Some(100.0));
     }
@@ -429,10 +472,36 @@ mod tests {
     fn a_busy_cpu_is_still_cpu_bound() {
         let c = parse_csv(&frames(100, 10.0, 5.0, 9.5), CLIENT_PROCESS).unwrap();
         assert_eq!(limits(&c).unwrap().cpu, 100.0);
-        assert_eq!(detect_cap(&c), None);
+        assert_eq!(detect_cap(&c, COMMON_CAPS), None);
         let gpu = parse_csv(&frames(100, 10.0, 9.5, 9.5), CLIENT_PROCESS).unwrap();
         assert_eq!(limits(&gpu).unwrap().gpu, 100.0);
-        assert_eq!(detect_cap(&gpu), None);
+        assert_eq!(detect_cap(&gpu, COMMON_CAPS), None);
+    }
+
+    #[test]
+    fn rusts_background_cap_is_found_although_its_sleep_counts_as_cpu_busy() {
+        // Measured on a real PC: Rust in the background, held at 30 FPS.
+        let mut csv = String::from(
+            "Application,SwapChainAddress,MsBetweenPresents,MsCPUBusy,MsCPUWait,MsGPUBusy\n",
+        );
+        for i in 0..100 {
+            let ft = if i % 12 == 0 { 40.0 } else { 33.3 };
+            csv += &format!("RustClient.exe,0xA,{ft},{},0.15,13.3\n", ft - 0.1);
+        }
+        let c = parse_csv(&csv, CLIENT_PROCESS).unwrap();
+        assert_eq!(limits(&c).unwrap().cpu, 100.0);
+        assert_eq!(detect_cap(&c, COMMON_CAPS), Some(30.0));
+    }
+
+    #[test]
+    fn a_flat_cpu_bound_run_off_any_known_cap_is_not_a_cap() {
+        let c = parse_csv(&frames(100, 10.5, 5.0, 10.4), CLIENT_PROCESS).unwrap();
+        assert_eq!(detect_cap(&c, COMMON_CAPS), None);
+        // Unless the player's config limits FPS there (95 FPS = 10.5 ms).
+        let cfg = ConfigFile::parse("fps.limit \"95\"\nfps.backgroundlimit 30\ngrass.on 1\n");
+        let caps = known_caps(Some(&cfg), Some(165));
+        assert!(caps.contains(&95.0) && caps.contains(&165.0) && caps.contains(&82.5));
+        assert_eq!(detect_cap(&c, &caps), Some(95.0));
     }
 
     #[test]
@@ -442,7 +511,7 @@ mod tests {
             csv += &format!("RustClient.exe,{},3.0\n", 6.894 + f64::from(i % 3) * 0.05);
         }
         let c = parse_csv(&csv, CLIENT_PROCESS).unwrap();
-        assert_eq!(detect_cap(&c), Some(144.0));
+        assert_eq!(detect_cap(&c, COMMON_CAPS), Some(144.0));
     }
 
     #[test]
@@ -483,8 +552,8 @@ mod tests {
         };
         assert!(store.list().unwrap().is_empty());
         let c = parse_csv(CSV, CLIENT_PROCESS).unwrap();
-        let a = Report::from_capture(&c, 1_000, 60).unwrap();
-        let b = Report::from_capture(&c, 2_000, 60).unwrap();
+        let a = Report::from_capture(&c, 1_000, 60, COMMON_CAPS).unwrap();
+        let b = Report::from_capture(&c, 2_000, 60, COMMON_CAPS).unwrap();
         store.save(&a).unwrap();
         store.save(&b).unwrap();
         let list = store.list().unwrap();

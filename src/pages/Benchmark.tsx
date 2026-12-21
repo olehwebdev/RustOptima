@@ -28,9 +28,10 @@ export function Benchmark() {
   const [length, setLength] = useState<Length>("60");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const displayHz = useScan().data?.scan.display?.refreshHz;
 
   const run = useMutation({
-    mutationFn: (seconds: number) => api.runBenchmark(seconds),
+    mutationFn: (seconds: number) => api.runBenchmark(seconds, displayHz),
     onMutate: () => setStartedAt(Date.now()),
     onSuccess: (r) => {
       setSelectedId(r.id);
@@ -121,6 +122,9 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
   const waiting = report.waitingPercent ?? 0;
   const gpu = report.gpuBoundPercent ?? (cpu === null ? 0 : 100 - cpu - waiting);
   const unfocused = report.unfocusedS ?? 0;
+  // A run spent mostly in the background measures the background limiter,
+  // not the PC, so it gets no CPU vs GPU verdict or advice.
+  const mostlyUnfocused = unfocused * 2 >= report.durationS;
   return (
     <>
       {unfocused >= 2 && (
@@ -145,7 +149,12 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
         <LineChart values={report.frameTimesMs} height={180} label={t("benchmark.frameTime")} refLine={hz ? 1000 / hz : undefined} />
       </Card>
       <Card>
-        {report.fpsCap ? (
+        {mostlyUnfocused ? (
+          <>
+            <CardHeader title={t("benchmark.noVerdictTitle")} />
+            <p className="mb-0 mt-1 text-[13px] text-fg-soft">{t("benchmark.noVerdictBody")}</p>
+          </>
+        ) : report.fpsCap ? (
           <>
             <CardHeader title={t("benchmark.capTitle", { fps: Math.round(report.fpsCap) })} />
             <p className="mb-0 mt-1 text-[13px] text-fg-soft">{t("benchmark.capBody")}</p>

@@ -1,6 +1,7 @@
 //! Commands the UI calls through `invoke`. Each returns plain JSON.
 
 use optima_core::capture::{self, Report, ReportStore};
+use optima_core::config_file::ConfigFile;
 use optima_core::health::{self, Check};
 use optima_core::history::{Change, History};
 use optima_core::scan::{self, PcScan};
@@ -72,8 +73,14 @@ fn presentmon_path() -> Result<std::path::PathBuf> {
 }
 
 /// Records `seconds` of frame times from the running game and saves a report.
+/// `display_hz` is the refresh rate the UI already knows from the PC scan;
+/// it helps tell a V-Sync cap from a CPU limit.
 #[tauri::command]
-pub async fn run_benchmark(state: State<'_, AppState>, seconds: u32) -> Result<Report> {
+pub async fn run_benchmark(
+    state: State<'_, AppState>,
+    seconds: u32,
+    display_hz: Option<u32>,
+) -> Result<Report> {
     if !game::is_game_running() {
         return Err(Error::Invalid(
             "start Rust and join a server first; the benchmark measures the running game".into(),
@@ -82,8 +89,12 @@ pub async fn run_benchmark(state: State<'_, AppState>, seconds: u32) -> Result<R
     let seconds = seconds.clamp(10, MAX_CAPTURE_S);
     let presentmon = presentmon_path()?;
     let data_dir = state.data_dir.clone();
+    let cfg = state
+        .install_dir()
+        .and_then(|i| ConfigFile::load(&game::client_cfg(&i)).ok());
+    let caps = capture::known_caps(cfg.as_ref(), display_hz);
     tauri::async_runtime::spawn_blocking(move || {
-        let report = capture::run(&presentmon, seconds, &data_dir.join("captures"))?;
+        let report = capture::run(&presentmon, seconds, &data_dir.join("captures"), &caps)?;
         ReportStore {
             dir: data_dir.join("benchmarks"),
         }
