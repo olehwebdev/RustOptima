@@ -146,18 +146,27 @@ impl History {
         targets.get(kind)?.read(key)
     }
 
+    /// Applies a tweak and records it. Returns `None`, recording nothing,
+    /// when the target already holds the tweak's value.
     pub fn apply(
         &mut self,
         tweak: &Tweak,
         targets: &dyn Targets,
         game_running: bool,
-    ) -> Result<Change> {
+    ) -> Result<Option<Change>> {
         if game_running {
             return Err(Error::GameRunning);
         }
         let (kind, key, value) = resolve(&tweak.action)?;
         let target = targets.get(kind)?;
         let before = target.read(key)?;
+        if before
+            .as_deref()
+            .is_some_and(|b| b.eq_ignore_ascii_case(value))
+        {
+            // Already set: nothing to change, so nothing to undo later.
+            return Ok(None);
+        }
         target.write(key, Some(value))?;
         let found = target.read(key)?;
         if found.as_deref() != Some(value) {
@@ -182,7 +191,7 @@ impl History {
         };
         self.changes.push(change.clone());
         self.persist()?;
-        Ok(change)
+        Ok(Some(change))
     }
 
     pub fn undo(&mut self, id: u64, targets: &dyn Targets, game_running: bool) -> Result<Change> {
@@ -287,7 +296,10 @@ mod tests {
     fn apply_then_undo_restores_the_file() {
         let original = "// mine\ngrass.distance \"100\"\n";
         let (t, mut history) = setup(original);
-        let change = history.apply(&tweak("grass-distance"), &t, false).unwrap();
+        let change = history
+            .apply(&tweak("grass-distance"), &t, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(change.before.as_deref(), Some("100"));
         assert_eq!(
             t.game.read("grass.distance").unwrap().as_deref(),
@@ -305,7 +317,10 @@ mod tests {
     #[test]
     fn undo_removes_a_key_that_did_not_exist() {
         let (t, mut history) = setup("");
-        let change = history.apply(&tweak("motion-blur"), &t, false).unwrap();
+        let change = history
+            .apply(&tweak("motion-blur"), &t, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(change.before, None);
         history.undo_all(&t, false).unwrap();
         assert_eq!(t.game.read("effects.motionblur").unwrap(), None);
@@ -323,9 +338,23 @@ mod tests {
     #[test]
     fn history_survives_a_restart() {
         let (t, mut history) = setup("");
-        history.apply(&tweak("grass-distance"), &t, false).unwrap();
+        history
+            .apply(&tweak("grass-distance"), &t, false)
+            .unwrap()
+            .unwrap();
         let reloaded = History::load(&t._dir.path().join("history.json")).unwrap();
         assert_eq!(reloaded.changes().count(), 1);
+    }
+
+    #[test]
+    fn applying_a_value_that_is_already_set_records_nothing() {
+        let (t, mut history) = setup("");
+        *t.windows.backend.scheme.lock().unwrap() = HIGH_PERFORMANCE_SCHEME.to_uppercase();
+        assert!(history
+            .apply(&tweak("power-plan"), &t, false)
+            .unwrap()
+            .is_none());
+        assert_eq!(history.changes().count(), 0);
     }
 
     #[test]
@@ -333,7 +362,7 @@ mod tests {
         let (t, mut history) = setup("");
         let gc = tweak("gc-buffer");
         assert_eq!(History::current(&gc, &t).unwrap(), None);
-        let change = history.apply(&gc, &t, false).unwrap();
+        let change = history.apply(&gc, &t, false).unwrap().unwrap();
         assert_eq!(change.target_kind, TargetKind::LaunchOptions);
         assert_eq!(History::current(&gc, &t).unwrap().as_deref(), Some("4096"));
         history.undo(change.id, &t, false).unwrap();
@@ -343,14 +372,23 @@ mod tests {
     #[test]
     fn windows_settings_apply_and_undo() {
         let (t, mut history) = setup("");
-        let plan = history.apply(&tweak("power-plan"), &t, false).unwrap();
+        let plan = history
+            .apply(&tweak("power-plan"), &t, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(plan.before.as_deref(), Some(BALANCED));
         assert_eq!(
             *t.windows.backend.scheme.lock().unwrap(),
             HIGH_PERFORMANCE_SCHEME
         );
-        history.apply(&tweak("game-mode"), &t, false).unwrap();
-        history.apply(&tweak("fullscreen-opt"), &t, false).unwrap();
+        history
+            .apply(&tweak("game-mode"), &t, false)
+            .unwrap()
+            .unwrap();
+        history
+            .apply(&tweak("fullscreen-opt"), &t, false)
+            .unwrap()
+            .unwrap();
 
         history.undo_all(&t, false).unwrap();
         assert_eq!(*t.windows.backend.scheme.lock().unwrap(), BALANCED);

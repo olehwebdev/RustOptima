@@ -78,6 +78,29 @@ impl Obj {
             None => obj.0.retain(|(k, _)| !k.eq_ignore_ascii_case(last)),
         }
     }
+
+    /// Removes the string at `path`, then any objects on the path that are
+    /// left empty, so undoing a value we created leaves no trace. The
+    /// file's root object (`path[0]`) is always kept.
+    pub fn remove_and_prune(&mut self, path: &[&str]) {
+        self.prune(path, true);
+    }
+
+    fn prune(&mut self, path: &[&str], keep: bool) {
+        let Some((first, rest)) = path.split_first() else {
+            return;
+        };
+        if rest.is_empty() {
+            self.0.retain(|(k, _)| !k.eq_ignore_ascii_case(first));
+            return;
+        }
+        if let Some(Value::Obj(child)) = self.get_mut(first) {
+            child.prune(rest, false);
+            if child.0.is_empty() && !keep {
+                self.0.retain(|(k, _)| !k.eq_ignore_ascii_case(first));
+            }
+        }
+    }
 }
 
 pub fn parse(text: &str) -> Result<Obj, ParseError> {

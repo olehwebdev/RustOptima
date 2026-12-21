@@ -46,11 +46,13 @@ export function Tweaks() {
 
   const apply = useMutation({
     mutationFn: async (ids: string[]) => {
-      for (const id of ids) await api.applyTweak(id);
+      let changed = 0;
+      for (const id of ids) if (await api.applyTweak(id)) changed++;
+      return changed;
     },
-    onSuccess: () => {
+    onSuccess: (changed) => {
       setChecked(new Set());
-      notify(t("tweaks.applied"));
+      notify(changed > 0 ? t("tweaks.applied") : t("tweaks.alreadySet"));
     },
     onError: (e) => notify(t("errors.generic", { message: String(e) }), "error"),
     onSettled: () => qc.invalidateQueries({ queryKey: ["history"] }),

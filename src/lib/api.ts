@@ -85,7 +85,7 @@ export const api = {
   scanPc: () => call<ScanReport>("scan_pc"),
   listTweaks: () => call<Tweak[]>("list_tweaks"),
   tweakCurrentValue: (id: string) => call<string | null>("tweak_current_value", { id }),
-  applyTweak: (id: string) => call<Change>("apply_tweak", { id }),
+  applyTweak: (id: string) => call<Change | null>("apply_tweak", { id }),
   undoChange: (id: number) => call<Change>("undo_change", { id }),
   undoAll: () => call<Change[]>("undo_all"),
   listHistory: () => call<Change[]>("list_history"),
@@ -185,6 +185,7 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
       if (!tweak) throw `unknown tweak: ${String(args.id)}`;
       const [kind, key, value] = resolve(tweak.action);
       const slot = `${kind}:${key}`;
+      if (mockConfig[slot]?.toLowerCase() === value.toLowerCase()) return null;
       const change: Change = {
         id: mockHistory.length + 1,
         tweakId: tweak.id,

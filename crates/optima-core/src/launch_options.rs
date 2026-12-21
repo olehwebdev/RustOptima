@@ -157,7 +157,12 @@ impl Target for SteamLaunchOptions {
         let path = app_path();
         let refs: Vec<&str> = path.iter().map(String::as_str).collect();
         let s = opts.to_string();
-        doc.set_str(&refs, Some(&s));
+        if s.is_empty() {
+            // No flags left: drop the key rather than write `"LaunchOptions" ""`.
+            doc.remove_and_prune(&refs);
+        } else {
+            doc.set_str(&refs, Some(&s));
+        }
         let tmp = self.path.with_extension("vdf.rustoptima-tmp");
         std::fs::write(&tmp, vdf::to_string(&doc))?;
         std::fs::rename(&tmp, &self.path)?;
@@ -215,6 +220,13 @@ mod tests {
         assert!(std::fs::read_to_string(&cfg)
             .unwrap()
             .contains("\"LaunchOptions\"\t\t\"-gc.buffer 4096\""));
+
+        // Removing the only flag removes the key and the objects we created.
+        target.write("-gc.buffer", None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&cfg).unwrap(),
+            "\"UserLocalConfigStore\"\n{\n}\n"
+        );
 
         let busy = SteamLaunchOptions {
             path: cfg,
