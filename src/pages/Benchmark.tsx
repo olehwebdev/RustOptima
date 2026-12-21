@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Zap } from "lucide-react";
 
 import { api, inDesktopApp, type Report } from "@/lib/api";
-import { useBenchmarks } from "@/lib/benchmarks";
+import { mostlyUnfocused, useBenchmarks } from "@/lib/benchmarks";
 import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/format";
 import { useScan } from "@/lib/scan";
@@ -43,7 +43,9 @@ export function Benchmark() {
 
   const list = reports.data ?? [];
   const selected = list.find((r) => r.id === selectedId) ?? list[0];
-  const previous = selected ? list[list.indexOf(selected) + 1] : undefined;
+  // Compare only runs taken with the game in focus.
+  const previous =
+    selected && !mostlyUnfocused(selected) ? list.slice(list.indexOf(selected) + 1).find((r) => !mostlyUnfocused(r)) : undefined;
   // The browser preview has no game, so let it fake a run.
   const canRun = !inDesktopApp || !!status.data?.running;
 
@@ -122,22 +124,23 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
   const waiting = report.waitingPercent ?? 0;
   const gpu = report.gpuBoundPercent ?? (cpu === null ? 0 : 100 - cpu - waiting);
   const unfocused = report.unfocusedS ?? 0;
-  // A run spent mostly in the background measures the background limiter,
-  // not the PC, so it gets no CPU vs GPU verdict or advice.
-  const mostlyUnfocused = unfocused * 2 >= report.durationS;
+  const background = mostlyUnfocused(report);
+  const excluded = report.excludedFrames ?? 0;
   return (
     <>
       {unfocused >= 2 && (
-        <p className="m-0 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{t("benchmark.unfocused", { n: unfocused })}</p>
+        <p className="m-0 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">
+          {excluded > 0 ? t("benchmark.unfocusedExcluded", { n: unfocused, frames: excluded.toLocaleString() }) : t("benchmark.unfocused", { n: unfocused })}
+        </p>
       )}
       <div className="grid grid-cols-4 gap-3">
-        <StatCard label={t("overview.avgFps")} value={Math.round(report.avgFps)} unit={t("common.fps")} footer={<Delta now={report.avgFps} before={previous?.avgFps} />} />
-        <StatCard label={t("overview.low1")} value={Math.round(report.low1Fps)} unit={t("common.fps")} footer={<Delta now={report.low1Fps} before={previous?.low1Fps} />} />
-        <StatCard label={t("benchmark.low01")} value={Math.round(report.low01Fps)} unit={t("common.fps")} footer={<Delta now={report.low01Fps} before={previous?.low01Fps} />} />
+        <StatCard label={t("overview.avgFps")} value={Math.round(report.avgFps)} unit={t("common.fps")} footer={background ? undefined : <Delta now={report.avgFps} before={previous?.avgFps} />} />
+        <StatCard label={t("overview.low1")} value={Math.round(report.low1Fps)} unit={t("common.fps")} footer={background ? undefined : <Delta now={report.low1Fps} before={previous?.low1Fps} />} />
+        <StatCard label={t("benchmark.low01")} value={Math.round(report.low01Fps)} unit={t("common.fps")} footer={background ? undefined : <Delta now={report.low01Fps} before={previous?.low01Fps} />} />
         <StatCard
           label={t("benchmark.stutters")}
           value={report.stutters}
-          footer={<Delta now={report.stutters} before={previous?.stutters} higherIsBetter={false} />}
+          footer={background ? undefined : <Delta now={report.stutters} before={previous?.stutters} higherIsBetter={false} />}
         />
       </div>
       <Card>
@@ -149,7 +152,7 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
         <LineChart values={report.frameTimesMs} height={180} label={t("benchmark.frameTime")} refLine={hz ? 1000 / hz : undefined} />
       </Card>
       <Card>
-        {mostlyUnfocused ? (
+        {background ? (
           <>
             <CardHeader title={t("benchmark.noVerdictTitle")} />
             <p className="mb-0 mt-1 text-[13px] text-fg-soft">{t("benchmark.noVerdictBody")}</p>
@@ -213,7 +216,14 @@ function Runs({ reports, selectedId, onSelect }: { reports: Report[]; selectedId
               onClick={() => onSelect(r.id)}
               className={cn("cursor-pointer border-t border-line hover:bg-raised", r.id === selectedId && "bg-raised")}
             >
-              <td className="tabular px-[18px] py-2">{formatTime(r.startedAt, i18n.language)}</td>
+              <td className="tabular px-[18px] py-2">
+                {formatTime(r.startedAt, i18n.language)}
+                {mostlyUnfocused(r) && (
+                  <Chip tone="outline" className="ml-2">
+                    {t("benchmark.backgroundRun")}
+                  </Chip>
+                )}
+              </td>
               <td className="tabular py-2 text-right text-fg-muted">{t("benchmark.seconds", { n: r.durationS })}</td>
               <td className="tabular py-2 text-right">{Math.round(r.avgFps)}</td>
               <td className="tabular py-2 text-right">{Math.round(r.low1Fps)}</td>

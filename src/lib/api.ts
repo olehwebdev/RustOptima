@@ -83,6 +83,8 @@ export interface Report {
   fpsCap?: number | null;
   /** Seconds the game was not in the foreground while recording. */
   unfocusedS?: number | null;
+  /** Frames left out because the game was in the background then. */
+  excludedFrames?: number;
   frameTimesMs: number[];
 }
 

@@ -35,6 +35,48 @@ pub struct Capture {
     pub gpu_busy_ms: Option<Vec<f64>>,
     /// Same length as `frame_times_ms` when the column exists (PresentMon 2).
     pub cpu_busy_ms: Option<Vec<f64>>,
+    /// When each frame started on the CPU, as the system performance
+    /// counter in milliseconds (`--qpc_time_ms`), so frames can be matched
+    /// with moments the game was in the background.
+    pub qpc_ms: Option<Vec<f64>>,
+}
+
+impl Capture {
+    /// Drops frames whose start time falls in any of `spans` (performance
+    /// counter milliseconds, inclusive). Returns how many were dropped.
+    /// Does nothing without frame start times.
+    pub fn drop_frames_in(&mut self, spans: &[(f64, f64)]) -> usize {
+        let Some(times) = &self.qpc_ms else {
+            return 0;
+        };
+        let keep: Vec<bool> = times
+            .iter()
+            .map(|t| !spans.iter().any(|(a, b)| t >= a && t <= b))
+            .collect();
+        let dropped = keep.iter().filter(|k| !**k).count();
+        if dropped == 0 {
+            return 0;
+        }
+        let filter = |v: &mut Vec<f64>| {
+            let mut i = 0;
+            v.retain(|_| {
+                i += 1;
+                keep[i - 1]
+            });
+        };
+        filter(&mut self.frame_times_ms);
+        for series in [
+            &mut self.gpu_busy_ms,
+            &mut self.cpu_busy_ms,
+            &mut self.qpc_ms,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            filter(series);
+        }
+        dropped
+    }
 }
 
 /// Parses PresentMon CSV output, keeping only frames of `process`.
@@ -61,10 +103,11 @@ pub fn parse_csv(text: &str, process: &str) -> Result<Capture> {
         .ok_or_else(|| Error::Invalid("PresentMon output has no frame time column".into()))?;
     let gpu = col(&["MsGPUBusy", "GPUBusy"]);
     let cpu = col(&["MsCPUBusy", "CPUBusy"]);
+    let qpc = col(&["CPUStartQPCTimeInMs"]);
 
     // Group by swap chain and keep the one with the most frames: launchers
     // and overlays can present from the same process.
-    let mut chains: Vec<(String, Capture, bool, bool)> = Vec::new();
+    let mut chains: Vec<(String, Capture, [bool; 3])> = Vec::new();
     for line in lines {
         let f: Vec<&str> = line.split(',').map(str::trim).collect();
         if !f.get(app).is_some_and(|a| a.eq_ignore_ascii_case(process)) {
@@ -81,11 +124,12 @@ pub fn parse_csv(text: &str, process: &str) -> Result<Capture> {
         let idx = match chains.iter().position(|(k, ..)| *k == key) {
             Some(i) => i,
             None => {
-                chains.push((key, Capture::default(), gpu.is_some(), cpu.is_some()));
+                let has = [gpu.is_some(), cpu.is_some(), qpc.is_some()];
+                chains.push((key, Capture::default(), has));
                 chains.len() - 1
             }
         };
-        let (_, cap, has_gpu, has_cpu) = &mut chains[idx];
+        let (_, cap, [has_gpu, has_cpu, has_qpc]) = &mut chains[idx];
         cap.frame_times_ms.push(ft);
         let value = |col: Option<usize>| {
             col.and_then(|i| f.get(i))
@@ -94,13 +138,15 @@ pub fn parse_csv(text: &str, process: &str) -> Result<Capture> {
         // A missing value breaks the pairing, so drop that column for this chain.
         push_or_drop(&mut cap.gpu_busy_ms, has_gpu, value(gpu));
         push_or_drop(&mut cap.cpu_busy_ms, has_cpu, value(cpu));
+        push_or_drop(&mut cap.qpc_ms, has_qpc, value(qpc));
     }
     chains
         .into_iter()
         .max_by_key(|(_, c, ..)| c.frame_times_ms.len())
-        .map(|(_, c, has_gpu, has_cpu)| Capture {
+        .map(|(_, c, [has_gpu, has_cpu, has_qpc])| Capture {
             gpu_busy_ms: if has_gpu { c.gpu_busy_ms } else { None },
             cpu_busy_ms: if has_cpu { c.cpu_busy_ms } else { None },
+            qpc_ms: if has_qpc { c.qpc_ms } else { None },
             ..c
         })
         .filter(|c| !c.frame_times_ms.is_empty())
@@ -262,6 +308,10 @@ pub struct Report {
     /// `None` when not measured.
     #[serde(default)]
     pub unfocused_s: Option<u32>,
+    /// Frames left out of the stats because the game was in the background
+    /// when they were drawn (admin prompt, Alt+Tab).
+    #[serde(default)]
+    pub excluded_frames: usize,
     /// Frame times for the chart, downsampled.
     pub frame_times_ms: Vec<f32>,
 }
@@ -299,6 +349,7 @@ impl Report {
                 .map(|l| l.waiting),
             fps_cap: detect_cap(c, known_caps),
             unfocused_s: None,
+            excluded_frames: 0,
             frame_times_ms: downsample_max(&c.frame_times_ms, CHART_POINTS),
         })
     }
@@ -352,6 +403,7 @@ pub fn presentmon_args(seconds: u32, csv: &Path) -> Vec<String> {
         "RustOptima",
         "--stop_existing_session",
         "--no_console_stats",
+        "--qpc_time_ms",
         "--restart_as_admin",
     ]
     .iter()
@@ -381,8 +433,9 @@ pub fn run(presentmon: &Path, seconds: u32, work_dir: &Path, known_caps: &[f64])
 
     // While PresentMon records (its CSV exists), check twice a second that
     // the game is the foreground window: Rust and Windows throttle a game in
-    // the background, which skews the numbers.
-    let (mut samples, mut unfocused) = (0u32, 0u32);
+    // the background, which skews the numbers. Moments in the background are
+    // noted on the performance counter clock PresentMon uses.
+    let (mut samples, mut unfocused_at) = (0u32, Vec::<f64>::new());
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -391,7 +444,9 @@ pub fn run(presentmon: &Path, seconds: u32, work_dir: &Path, known_caps: &[f64])
         if csv.exists() {
             if let Some(focused) = game::game_has_focus() {
                 samples += 1;
-                unfocused += u32::from(!focused);
+                if !focused {
+                    unfocused_at.push(game::qpc_ms().unwrap_or(f64::NAN));
+                }
             }
         }
     };
@@ -402,15 +457,45 @@ pub fn run(presentmon: &Path, seconds: u32, work_dir: &Path, known_caps: &[f64])
         ))
     })?;
     // Keep the CSV when it can't be read, so the problem can be looked at.
-    let capture = parse_csv(&text, CLIENT_PROCESS)
+    let mut capture = parse_csv(&text, CLIENT_PROCESS)
         .map_err(|e| Error::Invalid(format!("{e} (raw capture kept at {})", csv.display())))?;
     let _ = std::fs::remove_file(&csv);
+    let excluded = exclude_background_frames(&mut capture, &unfocused_at);
     let mut report = Report::from_capture(&capture, started_at, seconds, known_caps)?;
+    report.excluded_frames = excluded;
     if samples > 0 {
         let poll_s = FOCUS_POLL.as_secs_f64();
-        report.unfocused_s = Some((f64::from(unfocused) * poll_s).round() as u32);
+        report.unfocused_s = Some((unfocused_at.len() as f64 * poll_s).round() as u32);
     }
     Ok(report)
+}
+
+/// Keep at least this many frames after leaving out background ones;
+/// otherwise the whole run stays in and is flagged as mostly unfocused.
+pub const MIN_FOCUSED_FRAMES: usize = 300;
+
+/// Leaves out frames drawn while the game was in the background: each
+/// sample at `t` (performance counter ms) covers the poll interval before it,
+/// plus a margin either side for the frames around the switch.
+pub fn exclude_background_frames(capture: &mut Capture, unfocused_at: &[f64]) -> usize {
+    let poll = FOCUS_POLL.as_secs_f64() * 1000.0;
+    let margin = 500.0;
+    let spans: Vec<(f64, f64)> = unfocused_at
+        .iter()
+        .filter(|t| t.is_finite())
+        .map(|t| (t - poll - margin, t + margin))
+        .collect();
+    if spans.is_empty() {
+        return 0;
+    }
+    let mut trial = capture.clone();
+    let dropped = trial.drop_frames_in(&spans);
+    if dropped > 0 && trial.frame_times_ms.len() >= MIN_FOCUSED_FRAMES {
+        *capture = trial;
+        dropped
+    } else {
+        0
+    }
 }
 
 const FOCUS_POLL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -491,6 +576,44 @@ mod tests {
         let c = parse_csv(&csv, CLIENT_PROCESS).unwrap();
         assert_eq!(limits(&c).unwrap().cpu, 100.0);
         assert_eq!(detect_cap(&c, COMMON_CAPS), Some(30.0));
+    }
+
+    /// 1000 frames, 10 ms apart from t = 1000 ms; frames 100..250 are
+    /// slow background frames.
+    fn timed_capture() -> Capture {
+        let mut csv = String::from(
+            "Application,SwapChainAddress,CPUStartQPCTimeInMs,MsBetweenPresents,MsCPUBusy,MsGPUBusy\n",
+        );
+        for i in 0..1000 {
+            let ft = if (100..=250).contains(&i) { 60.0 } else { 10.0 };
+            csv += &format!("RustClient.exe,0xA,{}.0000,{ft},4.0,9.5\n", 1000 + 10 * i);
+        }
+        parse_csv(&csv, CLIENT_PROCESS).unwrap()
+    }
+
+    #[test]
+    fn frames_drawn_in_the_background_are_left_out() {
+        let mut c = timed_capture();
+        assert_eq!(c.qpc_ms.as_ref().map(Vec::len), Some(1000));
+        // One background sample at t = 3000 covers 2000..=3500 ms.
+        assert_eq!(exclude_background_frames(&mut c, &[3000.0]), 151);
+        assert_eq!(c.frame_times_ms.len(), 849);
+        assert!(c.frame_times_ms.iter().all(|ft| *ft == 10.0));
+        assert_eq!(c.gpu_busy_ms.as_ref().map(Vec::len), Some(849));
+        assert_eq!(c.cpu_busy_ms.as_ref().map(Vec::len), Some(849));
+        let r = Report::from_capture(&c, 1, 30, COMMON_CAPS).unwrap();
+        assert_eq!(r.stutters, 0);
+    }
+
+    #[test]
+    fn a_run_mostly_in_the_background_is_kept_whole() {
+        let mut c = timed_capture();
+        let samples: Vec<f64> = (0..20).map(|i| 1500.0 + 500.0 * f64::from(i)).collect();
+        assert_eq!(exclude_background_frames(&mut c, &samples), 0);
+        assert_eq!(c.frame_times_ms.len(), 1000);
+        // Without frame times nothing can be matched.
+        let mut untimed = parse_csv(CSV, CLIENT_PROCESS).unwrap();
+        assert_eq!(exclude_background_frames(&mut untimed, &[3000.0]), 0);
     }
 
     #[test]

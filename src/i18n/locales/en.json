@@ -203,6 +203,8 @@
     "capTitle": "FPS held at about {{fps}}",
     "capBody": "Most frames waited with both CPU and GPU partly idle, so something capped the frame rate: an in-game FPS limit, V-Sync, a driver limit, or Windows throttling the game in the background. Remove the cap and keep Rust in focus to see what your PC can do, and the CPU vs GPU split.",
     "unfocused": "Rust wasn't the active window for about {{n}} s of this run. Rust and Windows slow down a game in the background, so these numbers may read low. Keep the game in focus while recording.",
+    "unfocusedExcluded": "Rust wasn't the active window for about {{n}} s of this run, for example during the admin prompt or Alt+Tab. The {{frames}} frames from that time were left out of the results.",
+    "backgroundRun": "background",
     "noVerdictTitle": "No verdict for this run",
     "noVerdictBody": "Rust was in the background for most of this run, so it measured the game's background limiter rather than your PC. Run it again with the game in focus to see what limits your FPS.",
     "tipCpu": "Your CPU sets the pace. Lower view distance, shadows and grass help most; higher texture and image quality cost little.",
