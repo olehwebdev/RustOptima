@@ -118,8 +118,14 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
   const go = useApp((s) => s.go);
   const hz = useScan().data?.scan.display?.refreshHz;
   const cpu = report.cpuBoundPercent;
+  const waiting = report.waitingPercent ?? 0;
+  const gpu = report.gpuBoundPercent ?? (cpu === null ? 0 : 100 - cpu - waiting);
+  const unfocused = report.unfocusedS ?? 0;
   return (
     <>
+      {unfocused >= 2 && (
+        <p className="m-0 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{t("benchmark.unfocused", { n: unfocused })}</p>
+      )}
       <div className="grid grid-cols-4 gap-3">
         <StatCard label={t("overview.avgFps")} value={Math.round(report.avgFps)} unit={t("common.fps")} footer={<Delta now={report.avgFps} before={previous?.avgFps} />} />
         <StatCard label={t("overview.low1")} value={Math.round(report.low1Fps)} unit={t("common.fps")} footer={<Delta now={report.low1Fps} before={previous?.low1Fps} />} />
@@ -139,7 +145,12 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
         <LineChart values={report.frameTimesMs} height={180} label={t("benchmark.frameTime")} refLine={hz ? 1000 / hz : undefined} />
       </Card>
       <Card>
-        {cpu === null ? (
+        {report.fpsCap ? (
+          <>
+            <CardHeader title={t("benchmark.capTitle", { fps: Math.round(report.fpsCap) })} />
+            <p className="mb-0 mt-1 text-[13px] text-fg-soft">{t("benchmark.capBody")}</p>
+          </>
+        ) : cpu === null ? (
           <p className="m-0 text-[13px] text-fg-muted">{t("benchmark.noGpu")}</p>
         ) : (
           <>
@@ -152,13 +163,15 @@ function ReportView({ report, previous }: { report: Report; previous?: Report })
             </div>
             <div className="mt-1 flex h-2.5 overflow-hidden rounded-full bg-segment">
               <div className="bg-data" style={{ width: `${cpu}%` }} />
-              <div className="bg-[#2f3a55]" style={{ width: `${100 - cpu}%` }} />
+              <div className="bg-[#2f3a55]" style={{ width: `${gpu}%` }} />
+              <div className="bg-fg-muted/30" style={{ width: `${waiting}%` }} />
             </div>
-            <div className="tabular mt-2 flex justify-between text-xs text-fg-muted">
+            <div className="tabular mt-2 flex justify-between gap-3 text-xs text-fg-muted">
               <span>{t("benchmark.cpuBound", { n: Math.round(cpu) })}</span>
-              <span>{t("benchmark.gpuBound", { n: Math.round(100 - cpu) })}</span>
+              {waiting >= 1 && <span>{t("benchmark.waiting", { n: Math.round(waiting) })}</span>}
+              <span>{t("benchmark.gpuBound", { n: Math.round(gpu) })}</span>
             </div>
-            <p className="mb-0 mt-3 text-[13px] text-fg-soft">{cpu >= 50 ? t("benchmark.tipCpu") : t("benchmark.tipGpu")}</p>
+            <p className="mb-0 mt-3 text-[13px] text-fg-soft">{cpu >= gpu ? t("benchmark.tipCpu") : t("benchmark.tipGpu")}</p>
           </>
         )}
       </Card>
