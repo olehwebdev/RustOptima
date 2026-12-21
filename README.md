@@ -21,6 +21,8 @@ Early scaffold. What works today:
 
 - **Benchmark** (Benchmark screen): records 30, 60 or 120 seconds of real frame times from the running game with [PresentMon](https://github.com/GameTechDev/PresentMon) 2.6.1 (MIT, `third_party/PresentMon-LICENSE.txt`), then shows average FPS, 1% and 0.1% lows, stutters, a frame time chart, CPU-bound vs GPU-bound share, and the change from the previous run. Runs are saved locally and also feed the Overview cards. On Windows, `tauri dev` and `tauri build` fetch the pinned PresentMon build and check its SHA-256 (`scripts/fetch-presentmon.mjs`). Until the elevated helper exists, each run asks for admin rights through a UAC prompt.
 
+- **Graphics** (Graphics screen): Rust's own graphics settings from `cfg/client.cfg`, with Competitive, Balanced and Visual presets and an explanation and FPS cost for each. Only settings present in the player's file are shown. Changes are applied together, refused while the game runs (Rust rewrites the file on exit), snapshotted, and undone from History; if one write fails, the rest of that batch is rolled back.
+
 Not yet built: temperatures (sensor sidecar), the elevated helper for admin-only settings and CPU affinity, accounts and billing. Auto-optimize shows sample data, and says so.
 
 The starter tweak catalog's config keys must be verified against the current game build before release; the real catalog will ship remotely and be versioned per game update.

@@ -8,6 +8,7 @@ import { Toast } from "@/components/Toast";
 import { UpgradeDialog } from "@/components/UpgradeDialog";
 import { Benchmark } from "@/pages/Benchmark";
 import { ComingSoon } from "@/pages/ComingSoon";
+import { Graphics } from "@/pages/Graphics";
 import { History } from "@/pages/History";
 import { Labs } from "@/pages/Labs";
 import { Optimize } from "@/pages/Optimize";
@@ -45,6 +46,7 @@ function PageView({ page }: { page: Page }) {
     case "system":
       return <System />;
     case "graphics":
+      return <Graphics />;
     case "launch":
       return <ComingSoon title={t(`nav.${page}`)} phase="MVP" />;
     case "binds":

@@ -5,7 +5,7 @@ import { Check } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import { SOURCE_BY_TARGET } from "@/lib/values";
+import { changeName, SOURCE_BY_TARGET } from "@/lib/values";
 import { useScan } from "@/lib/scan";
 import { mostlyUnfocused, useBenchmarks } from "@/lib/benchmarks";
 import { healthSummary } from "@/pages/System";
@@ -204,7 +204,7 @@ function RecentChanges() {
         <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_130px_70px_64px] items-center border-t border-line py-2 text-sm">
           <span className="flex items-center gap-2 truncate">
             <span className={`size-[7px] shrink-0 rounded-full ${c.status === "active" ? "bg-good" : "bg-fg-muted"}`} />
-            {t(`tweaks.items.${c.tweakId}.name`)}
+            {changeName(c.tweakId, t)}
           </span>
           <span className="text-xs text-fg-muted">{t(`tweaks.filter.${SOURCE_BY_TARGET[c.targetKind]}`)}</span>
           <span className="tabular text-xs text-fg-muted">{formatTime(c.appliedAt, i18n.language)}</span>

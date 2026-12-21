@@ -374,5 +374,155 @@
       "notFound": "Rust not found"
     },
     "checksTitle": "Health checks"
+  },
+  "graphics": {
+    "title": "Graphics",
+    "subtitle": "Rust's own graphics settings, written to client.cfg. Every change is snapshotted and can be undone in History.",
+    "selected": "selected",
+    "presets": {
+      "competitive": {
+        "name": "Competitive",
+        "desc": "Highest FPS and clearest view of players: little foliage, no post effects, normal draw distance."
+      },
+      "balanced": {
+        "name": "Balanced",
+        "desc": "A good-looking game at steady FPS for most PCs. Shadows and grass stay, the costly extras go."
+      },
+      "visual": {
+        "name": "Visual",
+        "desc": "Everything up for screenshots and exploring. Needs a strong GPU and costs the most FPS."
+      }
+    },
+    "groups": {
+      "distance": "Distance and detail",
+      "shadows": "Shadows and light",
+      "foliage": "Trees and grass",
+      "water": "Water",
+      "effects": "Effects"
+    },
+    "cost": {
+      "low": "low FPS cost",
+      "medium": "medium FPS cost",
+      "high": "high FPS cost"
+    },
+    "levels": {
+      "0": "Low",
+      "1": "Medium",
+      "2": "High"
+    },
+    "was": "was {{value}}",
+    "closeGame": "Close Rust to apply. Rust rewrites client.cfg when it closes, so changes made while it runs would be lost.",
+    "noConfig": "Rust's client.cfg couldn't be read, so graphics settings aren't available. Start Rust once and check the install folder in Settings. ({{message}})",
+    "hidden_one": "{{count}} setting isn't in your client.cfg, so it's hidden. Open Rust's graphics options once and it will appear.",
+    "hidden_other": "{{count}} settings aren't in your client.cfg, so they're hidden. Open Rust's graphics options once and they will appear.",
+    "pending_one": "{{count}} change",
+    "pending_other": "{{count}} changes",
+    "noChanges": "No changes",
+    "reset": "Reset",
+    "apply": "Apply",
+    "applied_one": "Applied {{count}} change. Undo it any time in History.",
+    "applied_other": "Applied {{count}} changes. Undo them any time in History.",
+    "items": {
+      "draw-distance": {
+        "name": "Draw distance",
+        "desc": "How far the world is drawn, in meters. Lower is faster, but below about 1500 you can lose sight of distant players and bases."
+      },
+      "lod-bias": {
+        "name": "LOD bias",
+        "desc": "How soon objects switch to simpler models as they get farther away. Lower is faster; distant objects look blockier."
+      },
+      "mesh-quality": {
+        "name": "Mesh quality",
+        "desc": "Detail of object models. Lower costs little visually in fights and frees CPU and GPU time."
+      },
+      "terrain-quality": {
+        "name": "Terrain quality",
+        "desc": "Detail of the ground mesh and textures. Lower is faster and makes the ground flatter-looking."
+      },
+      "decor-quality": {
+        "name": "Decor quality",
+        "desc": "Rocks, bushes and small props on the ground. Lower removes clutter you could otherwise hide behind or be hidden by."
+      },
+      "anisotropic": {
+        "name": "Anisotropic filtering",
+        "desc": "Keeps textures sharp at steep angles, like roads and floors in the distance. Cheap on most GPUs."
+      },
+      "parallax": {
+        "name": "Parallax mapping",
+        "desc": "Adds fake depth to surfaces like rock and brick. Looks nicer up close and costs GPU time."
+      },
+      "shadow-quality": {
+        "name": "Shadow quality",
+        "desc": "Resolution and reach of sun shadows. One of the biggest FPS costs. Keep at least Medium: shadows help you spot players."
+      },
+      "shadow-lights": {
+        "name": "Light shadows",
+        "desc": "Shadows from lamps, fires and other lights. Heavy at night and in big bases."
+      },
+      "contact-shadows": {
+        "name": "Contact shadows",
+        "desc": "Small shadows where objects touch surfaces. Subtle, and it costs GPU time."
+      },
+      "aggressive-shadow-lod": {
+        "name": "Aggressive shadow LOD",
+        "desc": "Uses simpler shadows for distant objects. On is faster with little visible difference."
+      },
+      "ambient-occlusion": {
+        "name": "Ambient occlusion",
+        "desc": "Darkens corners and creases for depth. Looks good but makes dark areas darker and costs GPU time."
+      },
+      "tree-quality": {
+        "name": "Tree quality",
+        "desc": "Detail of trees, especially leaves. Lower is much faster and thins leaves you could lose players behind."
+      },
+      "tree-meshes": {
+        "name": "Max tree meshes",
+        "desc": "How many trees are drawn as full models before switching to flat stand-ins. Lower is faster in forests."
+      },
+      "grass-quality": {
+        "name": "Grass quality",
+        "desc": "Density and detail of grass. Lower is faster and makes players lying in grass easier to see."
+      },
+      "grass-displacement": {
+        "name": "Grass displacement",
+        "desc": "Grass bends as players walk through it. Cheap, and it can give away someone moving through a field."
+      },
+      "water-quality": {
+        "name": "Water quality",
+        "desc": "Detail of water surfaces and waves. Matters mostly near the coast and on boats."
+      },
+      "water-reflections": {
+        "name": "Water reflections",
+        "desc": "What the water reflects. Higher reflects more of the world and costs GPU time near water."
+      },
+      "particle-quality": {
+        "name": "Particle quality",
+        "desc": "Smoke, sparks, dust and explosions. Lower is faster in fights and raids and gives less smoke to see through."
+      },
+      "advanced-weather": {
+        "name": "Advanced weather",
+        "desc": "Fuller rain, fog and clouds. Off is faster and gives clearer views in bad weather."
+      },
+      "bloom": {
+        "name": "Bloom",
+        "desc": "Glow around bright lights and the sky. Off is slightly faster and less glare."
+      },
+      "sun-shafts": {
+        "name": "Sun shafts",
+        "desc": "Light rays through trees and windows. Pretty, costs GPU time, and can wash out the view."
+      },
+      "lens-dirt": {
+        "name": "Lens dirt",
+        "desc": "Smudges on the screen when looking at bright light. Purely cosmetic and makes glare worse."
+      },
+      "vignette": {
+        "name": "Vignette",
+        "desc": "Darkens the screen edges. Purely cosmetic; off shows more of your surroundings clearly."
+      },
+      "sharpen": {
+        "name": "Sharpen",
+        "desc": "Sharpens the final image. Nearly free and helps with distant detail, especially with upscaling."
+      }
+    }
   }
 }

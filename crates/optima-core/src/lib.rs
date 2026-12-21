@@ -11,6 +11,7 @@ pub mod capture;
 pub mod config_file;
 pub mod error;
 pub mod game;
+pub mod graphics;
 pub mod health;
 pub mod history;
 pub mod launch_options;

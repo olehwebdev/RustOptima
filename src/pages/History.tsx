@@ -4,7 +4,7 @@ import { Undo2 } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import { displayValue, SOURCE_BY_TARGET } from "@/lib/values";
+import { changeName, displayValue, SOURCE_BY_TARGET } from "@/lib/values";
 import { useApp } from "@/store/app";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -46,7 +46,7 @@ export function History() {
         {rows.length === 0 && <div className="px-[18px] py-6 text-center text-[13px] text-fg-muted">{t("history.empty")}</div>}
         {rows.map((c) => (
           <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_120px_80px_90px] items-center gap-3 border-b border-line px-[18px] py-2.5 text-sm last:border-b-0">
-            <span className="truncate">{t(`tweaks.items.${c.tweakId}.name`)}</span>
+            <span className="truncate">{changeName(c.tweakId, t)}</span>
             <span className="truncate text-xs text-fg-muted" title={c.target}>
               {t(`tweaks.filter.${SOURCE_BY_TARGET[c.targetKind]}`)} · <span className="tabular">{c.key}</span>
             </span>
