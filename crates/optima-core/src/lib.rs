@@ -17,6 +17,7 @@ pub mod health;
 pub mod history;
 pub mod launch_options;
 pub mod optimize;
+pub mod recorder;
 pub mod scan;
 pub mod session;
 pub mod settings;

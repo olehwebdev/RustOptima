@@ -18,7 +18,7 @@ use crate::state::AppState;
 
 /// The hotkey that tells the app the player is in position.
 pub const READY_HOTKEY: &str = "ctrl+shift+KeyB";
-/// How long PresentMon outlives the time box: joining a server before it
+/// How long PresentMon may outlive the time box: joining a server before it
 /// starts, and undoing after it ends.
 const EXTRA_S: u64 = 30 * 60;
 
@@ -40,7 +40,6 @@ pub fn start(app: AppHandle, mode: Mode, display_hz: Option<u32>) -> Result<()> 
         .unwrap_or_default();
     let candidates = optimize::candidates(&graphics_now, mode);
     let caps = capture::known_caps(cfg.as_ref(), display_hz);
-    let presentmon = crate::commands::presentmon_path()?;
     let data_dir = state.data_dir.clone();
     control.begin(mode, candidates.len());
 
@@ -49,16 +48,15 @@ pub fn start(app: AppHandle, mode: Mode, display_hz: Option<u32>) -> Result<()> 
         // One PresentMon for the whole run: one admin prompt, now, while
         // the player is looking at the app.
         let total = u32::try_from(mode.budget_s() + EXTRA_S).unwrap_or(u32::MAX);
-        let result =
-            LiveSession::start(&presentmon, total, &data_dir.join("captures")).map(|session| {
-                let machine = GamePc {
-                    app,
-                    session: Mutex::new(session),
-                    caps,
-                    started: Instant::now(),
-                };
-                session::run(&machine, &control, mode, &candidates)
-            });
+        let result = LiveSession::start(total).map(|session| {
+            let machine = GamePc {
+                app,
+                session: Mutex::new(session),
+                caps,
+                started: Instant::now(),
+            };
+            session::run(&machine, &control, mode, &candidates)
+        });
         if let Ok(summary) = &result {
             let file = reports_dir(&data_dir).join(format!("{}.json", summary.id));
             if let Err(e) = store::save(&file, summary) {
