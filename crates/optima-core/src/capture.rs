@@ -46,13 +46,16 @@ impl Capture {
     /// counter milliseconds, inclusive). Returns how many were dropped.
     /// Does nothing without frame start times.
     pub fn drop_frames_in(&mut self, spans: &[(f64, f64)]) -> usize {
+        self.retain_frames(|t| !spans.iter().any(|(a, b)| t >= *a && t <= *b))
+    }
+
+    /// Keeps the frames whose start time passes `keep`, dropping the rest.
+    /// Returns how many were dropped. Does nothing without start times.
+    pub fn retain_frames(&mut self, keep: impl Fn(f64) -> bool) -> usize {
         let Some(times) = &self.qpc_ms else {
             return 0;
         };
-        let keep: Vec<bool> = times
-            .iter()
-            .map(|t| !spans.iter().any(|(a, b)| t >= a && t <= b))
-            .collect();
+        let keep: Vec<bool> = times.iter().map(|t| keep(*t)).collect();
         let dropped = keep.iter().filter(|k| !**k).count();
         if dropped == 0 {
             return 0;
@@ -519,6 +522,150 @@ pub fn exclude_background_frames(capture: &mut Capture, unfocused_at: &[f64]) ->
 
 const FOCUS_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// One PresentMon process for a whole auto-optimize run, so the admin
+/// prompt appears once, at the start, instead of before every capture.
+/// Frames carry performance-counter times, and each [`LiveSession::record`]
+/// cuts its window out of the growing CSV. PresentMon follows the game by
+/// name, so it keeps recording across restarts.
+pub struct LiveSession {
+    child: std::process::Child,
+    csv: PathBuf,
+}
+
+/// How long to wait for the admin prompt to be answered.
+const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+impl LiveSession {
+    /// Starts PresentMon for up to `total_s` seconds and waits until it is
+    /// recording (its CSV exists).
+    pub fn start(presentmon: &Path, total_s: u32, work_dir: &Path) -> Result<Self> {
+        if !presentmon.is_file() {
+            return Err(Error::Invalid(format!(
+                "PresentMon was not found at {}",
+                presentmon.display()
+            )));
+        }
+        std::fs::create_dir_all(work_dir)?;
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let csv = work_dir.join(format!("optimize-{started_at}.csv"));
+        let mut command = std::process::Command::new(presentmon);
+        command.args(presentmon_args(total_s, &csv));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command.spawn()?;
+        let begun = std::time::Instant::now();
+        while !csv.exists() {
+            if let Some(status) = child.try_wait()? {
+                return Err(Error::Invalid(format!(
+                    "PresentMon exited with {status} before recording; was the admin prompt declined?"
+                )));
+            }
+            if begun.elapsed() > START_TIMEOUT {
+                let _ = child.kill();
+                return Err(Error::Invalid(
+                    "PresentMon did not start recording in time".into(),
+                ));
+            }
+            std::thread::sleep(FOCUS_POLL);
+        }
+        Ok(Self { child, csv })
+    }
+
+    /// Records `seconds` of the game from now and returns the report.
+    /// Frames drawn while the game was in the background are left out, as in
+    /// [`run`]. `stop` is checked twice a second; when it returns true the
+    /// recording ends with [`Error::Cancelled`].
+    pub fn record(
+        &mut self,
+        seconds: u32,
+        known_caps: &[f64],
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Report> {
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let t0 = game::qpc_ms().ok_or_else(|| Error::Invalid("recording needs Windows".into()))?;
+        let mut unfocused_at = Vec::new();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(u64::from(seconds));
+        while std::time::Instant::now() < end {
+            if stop() {
+                return Err(Error::Cancelled);
+            }
+            if let Some(status) = self.child.try_wait()? {
+                return Err(Error::Invalid(format!(
+                    "PresentMon stopped early ({status})"
+                )));
+            }
+            std::thread::sleep(FOCUS_POLL);
+            if game::game_has_focus() == Some(false) {
+                unfocused_at.push(game::qpc_ms().unwrap_or(f64::NAN));
+            }
+        }
+        let t1 = game::qpc_ms().unwrap_or(t0);
+        // PresentMon writes each frame as it is processed, a moment after it
+        // is drawn: wait until the CSV has caught up with the window's end.
+        let mut capture = None;
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let c = self.read_window(t0, t1)?;
+            let caught_up = c
+                .as_ref()
+                .and_then(|c| c.qpc_ms.as_ref())
+                .and_then(|t| t.last())
+                .is_some_and(|last| *last >= t1 - 1000.0);
+            capture = c;
+            if caught_up {
+                break;
+            }
+        }
+        let mut capture = capture.ok_or_else(|| {
+            Error::Invalid(
+                "no frames from the game in this recording; is it running and in focus?".into(),
+            )
+        })?;
+        let excluded = exclude_background_frames(&mut capture, &unfocused_at);
+        let mut report = Report::from_capture(&capture, started_at, seconds, known_caps)?;
+        report.excluded_frames = excluded;
+        report.unfocused_s =
+            Some((unfocused_at.len() as f64 * FOCUS_POLL.as_secs_f64()).round() as u32);
+        Ok(report)
+    }
+
+    /// Frames between `t0` and `t1` (performance counter ms), from the lines
+    /// PresentMon has finished writing. `None` when there are none.
+    fn read_window(&self, t0: f64, t1: f64) -> Result<Option<Capture>> {
+        let text = std::fs::read_to_string(&self.csv)?;
+        Ok(window(&text, t0, t1))
+    }
+}
+
+/// The game's frames between `t0` and `t1` in a CSV that may still be
+/// growing: a last line without its newline is ignored.
+pub fn window(text: &str, t0: f64, t1: f64) -> Option<Capture> {
+    let complete = &text[..text.rfind('\n').map_or(0, |i| i + 1)];
+    let mut c = parse_csv(complete, CLIENT_PROCESS).ok()?;
+    c.qpc_ms.as_ref()?;
+    c.retain_frames(|t| t >= t0 && t <= t1);
+    (!c.frame_times_ms.is_empty()).then_some(c)
+}
+
+impl Drop for LiveSession {
+    fn drop(&mut self) {
+        // The elevated copy stops on its own when its timer runs out; this
+        // ends the unelevated launcher and removes the CSV.
+        let _ = self.child.kill();
+        let _ = std::fs::remove_file(&self.csv);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +755,22 @@ mod tests {
             csv += &format!("RustClient.exe,0xA,{}.0000,{ft},4.0,9.5\n", 1000 + 10 * i);
         }
         parse_csv(&csv, CLIENT_PROCESS).unwrap()
+    }
+
+    #[test]
+    fn a_window_is_cut_from_a_growing_csv() {
+        let mut csv = String::from(
+            "Application,SwapChainAddress,CPUStartQPCTimeInMs,MsBetweenPresents,MsGPUBusy\n",
+        );
+        for i in 0..100 {
+            csv += &format!("RustClient.exe,0xA,{}.0,10.0,9.0\n", 1000 + 10 * i);
+        }
+        // A line PresentMon is still writing.
+        csv += "RustClient.exe,0xA,2000.0,1";
+        let c = window(&csv, 1200.0, 1500.0).unwrap();
+        assert_eq!(c.frame_times_ms.len(), 31);
+        assert_eq!(c.qpc_ms.as_ref().unwrap().first(), Some(&1200.0));
+        assert!(window(&csv, 5000.0, 6000.0).is_none());
     }
 
     #[test]

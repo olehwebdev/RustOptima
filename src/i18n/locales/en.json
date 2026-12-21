@@ -215,29 +215,124 @@
   },
   "optimize": {
     "title": "Auto-optimize",
-    "subtitle": "Testing change 7 of 12 on the Compound route · don't touch mouse or keyboard",
-    "pause": "Pause",
-    "stopUndo": "Stop and undo all",
-    "of": "of a",
-    "timeBox": "time box",
-    "timeBoxNote": "Stops on time. Unfinished tests are skipped, never guessed.",
+    "subtitle": "Tests one change at a time on your PC and keeps only what measurably helps.",
+    "subtitleRunning": "Stay in the same spot and keep Rust in focus while it records.",
+    "mode": "Mode",
+    "quick": "Quick, 15 min",
+    "deep": "Deep, 45 min",
+    "start": "Start",
+    "runAgain": "Run again",
+    "stop": "Stop",
+    "modesTitle": "Quick or deep",
+    "modeQuick": "Quick: 30-second recordings in a 15-minute time box. Enough for the live Windows settings and the biggest graphics settings.",
+    "modeDeep": "Deep: 60-second recordings in a 45-minute time box. Steadier numbers, and time to try every change.",
+    "howTitle": "How a run works",
+    "how": [
+      "Join a server and stand somewhere you can return to, such as your base or a quiet spot on the beach. Then press Ctrl+Shift+B.",
+      "Two baseline recordings measure your FPS and how much it varies from run to run.",
+      "Each change is applied, then recorded. It is kept only if average FPS or the 1% low improves by more than that variation; otherwise it is undone.",
+      "Graphics settings need a restart: the app closes Rust, writes the change and starts Rust again through Steam. Rejoin, go back to your spot and press Ctrl+Shift+B.",
+      "A final recording compares the result with the baseline, and you get a before and after report."
+    ],
+    "beforeStartTitle": "Before you start",
+    "beforeStart": [
+      "Steam is running and signed in.",
+      "Windows will ask once for administrator access to record frame times.",
+      "Don't move or turn the camera while it records."
+    ],
+    "prompts": {
+      "getInPosition": {
+        "title": "Get in position",
+        "body": "Start Rust, join a server and stand where you'll measure. Press Ctrl+Shift+B in game or the button here."
+      },
+      "backInPosition": {
+        "title": "Back to your spot",
+        "body": "Rust has restarted. Rejoin, stand in the same spot facing the same way, then press Ctrl+Shift+B."
+      },
+      "recording": {
+        "title": "Recording",
+        "body": "Don't move. Keep Rust in focus."
+      },
+      "closing": {
+        "title": "Closing Rust",
+        "body": "The change is written once Rust has exited."
+      },
+      "closeGame": {
+        "title": "Close Rust",
+        "body": "Rust didn't close by itself. Quit to desktop and the run carries on."
+      },
+      "launching": {
+        "title": "Starting Rust",
+        "body": "Launching through Steam."
+      },
+      "working": {
+        "title": "Working",
+        "body": "Applying or undoing a change."
+      }
+    },
+    "testing": "testing {{name}}",
+    "testingNow": "Testing",
+    "imReady": "I'm in position",
     "logTitle": "Each change is measured, then kept or undone",
     "live": "LIVE",
     "change": "Change",
+    "avgFps": "Average FPS",
+    "low1": "1% low",
     "result": "Result",
-    "baseline": "Baseline, 2 runs (noise ±2 FPS)",
-    "kept": "Kept",
-    "undone": "Undone",
-    "noise": "Within noise",
-    "measuredStatus": "Measured",
-    "running": "Run 1 of 2",
+    "baseline": "Baseline, 2 recordings",
+    "noiseBand": "noise ±{{avg}}% avg, ±{{low}}% 1% low",
+    "measured": "Measured",
+    "measuring": "Measuring",
+    "verdicts": {
+      "kept": "Kept",
+      "withinNoise": "Within noise",
+      "worse": "Worse, undone",
+      "alreadySet": "Already set",
+      "failed": "Failed, undone"
+    },
+    "ofTimeBox": "of a {{time}} time box",
+    "triedOf": "{{tried}} of {{total}} changes tried",
+    "timeBoxNote": "Stops on time. Changes it has no time for are skipped, never guessed.",
     "soFar": "So far",
-    "summary": "3 kept · 1 undone · 1 within noise · 5 left",
+    "beforeAfter": "Before and after",
+    "counts": "{{kept}} kept · {{undone}} undone · {{already}} already set",
     "safetyNet": "Safety net",
-    "safetyNetBody": "If the final result is below your baseline, every change from this run is undone automatically.",
-    "presetCompetitive": "Competitive graphics preset",
-    "proOnly": "Auto-optimize is part of Pro. This screen shows how a run looks.",
-    "hags": "Hardware GPU scheduling off"
+    "safetyNetBody": "Every change is snapshotted. If the final check is worse than your baseline, everything this run changed is undone. Stopping keeps what was already kept and undoes the rest.",
+    "outcomes": {
+      "completed": {
+        "label": "Done",
+        "title_one": "{{count}} change kept",
+        "title_other": "{{count}} changes kept",
+        "body": "Every change was tried. Kept changes are in History, where you can undo them."
+      },
+      "timeUp": {
+        "label": "Time up",
+        "title_one": "{{count}} change kept",
+        "title_other": "{{count}} changes kept",
+        "body": "The time box ran out before every change was tried. Run Deep mode to try the rest."
+      },
+      "stopped": {
+        "label": "Stopped",
+        "title_one": "{{count}} change kept",
+        "title_other": "{{count}} changes kept",
+        "body": "You stopped the run. Changes still being tested were undone."
+      },
+      "hardStop": {
+        "label": "Undone",
+        "title_one": "Everything was undone",
+        "title_other": "Everything was undone",
+        "body": "The final check came out worse than the baseline, so every change from this run was undone."
+      },
+      "failed": {
+        "label": "Failed",
+        "title_one": "The run didn't start",
+        "title_other": "The run didn't start",
+        "body": "Nothing was changed."
+      }
+    },
+    "pastRuns": "Past runs",
+    "when": "When",
+    "outcome": "Outcome"
   },
   "history": {
     "title": "History & undo",

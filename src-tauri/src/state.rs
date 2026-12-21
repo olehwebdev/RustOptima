@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use optima_core::history::{GameConfig, History, Target, TargetKind, Targets};
 use optima_core::launch_options::{find_localconfig, SteamLaunchOptions};
@@ -11,6 +11,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub settings: Mutex<Settings>,
     pub history: Mutex<History>,
+    pub optimizer: Arc<crate::optimizer::Optimizer>,
 }
 
 impl AppState {
@@ -21,6 +22,7 @@ impl AppState {
             data_dir,
             settings: Mutex::new(settings),
             history: Mutex::new(history),
+            optimizer: Arc::default(),
         })
     }
 
