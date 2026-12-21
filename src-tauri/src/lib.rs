@@ -15,6 +15,8 @@ pub fn run() {
             commands::system_info,
             commands::game_status,
             commands::scan_pc,
+            commands::run_benchmark,
+            commands::list_benchmarks,
             commands::list_tweaks,
             commands::tweak_current_value,
             commands::apply_tweak,

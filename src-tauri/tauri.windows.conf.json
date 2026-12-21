@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeDevCommand": "node scripts/fetch-presentmon.mjs && pnpm dev",
+    "beforeBuildCommand": "node scripts/fetch-presentmon.mjs && pnpm build"
+  },
+  "bundle": {
+    "externalBin": ["binaries/presentmon"]
+  }
+}

@@ -65,6 +65,19 @@ export interface ScanReport {
   score: number;
 }
 
+export interface Report {
+  id: string;
+  startedAt: number;
+  durationS: number;
+  frames: number;
+  avgFps: number;
+  low1Fps: number;
+  low01Fps: number;
+  stutters: number;
+  cpuBoundPercent: number | null;
+  frameTimesMs: number[];
+}
+
 export interface GameStatus {
   running: boolean;
   steamRunning: boolean;
@@ -83,6 +96,8 @@ export const api = {
   systemInfo: () => call<SystemInfo>("system_info"),
   gameStatus: () => call<GameStatus>("game_status"),
   scanPc: () => call<ScanReport>("scan_pc"),
+  runBenchmark: (seconds: number) => call<Report>("run_benchmark", { seconds }),
+  listBenchmarks: () => call<Report[]>("list_benchmarks"),
   listTweaks: () => call<Tweak[]>("list_tweaks"),
   tweakCurrentValue: (id: string) => call<string | null>("tweak_current_value", { id }),
   applyTweak: (id: string) => call<Change>("apply_tweak", { id }),
@@ -140,6 +155,7 @@ export function resolve(action: Action): [TargetKind, string, string] {
 
 const mockConfig: Record<string, string> = { "gameConfig:grass.distance": "100", "windows:powerPlan": BALANCED };
 const mockHistory: Change[] = [];
+const mockReports: Report[] = [];
 let mockSettings: Settings = { language: "en", labs: { tattooPainter: false, streamDrops: false }, steamRoot: null };
 
 async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -170,6 +186,33 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
         ],
         score: 70,
       } satisfies ScanReport;
+    case "run_benchmark": {
+      // The preview fakes a short run from deterministic sample frames.
+      await new Promise((r) => setTimeout(r, 1500));
+      const n = mockReports.length;
+      const all = Array.from({ length: 6000 }, (_, i) => 8.4 - n * 0.3 + Math.sin(i / 40) * 0.8 + ((i * 7919) % 997 === 0 ? 48 : 0));
+      // Keep the slowest frame per point, like the real report.
+      const frames = Array.from({ length: 600 }, (_, i) => Math.max(...all.slice(i * 10, i * 10 + 10)));
+      const sorted = [...all].sort((a, b) => b - a);
+      const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+      const r1 = (v: number) => Math.round(v * 10) / 10;
+      const report: Report = {
+        id: String(Date.now()),
+        startedAt: Math.floor(Date.now() / 1000),
+        durationS: Number(args.seconds),
+        frames: all.length,
+        avgFps: r1(1000 / mean(all)),
+        low1Fps: r1(1000 / mean(sorted.slice(0, 60))),
+        low01Fps: r1(1000 / mean(sorted.slice(0, 6))),
+        stutters: all.filter((f) => f > 50).length,
+        cpuBoundPercent: 68,
+        frameTimesMs: frames,
+      };
+      mockReports.unshift(report);
+      return report;
+    }
+    case "list_benchmarks":
+      return mockReports;
     case "game_status":
       return { running: false, steamRunning: false, installDir: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rust" } satisfies GameStatus;
     case "list_tweaks":

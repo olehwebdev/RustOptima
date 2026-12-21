@@ -1,8 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitCompare, Zap } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Play, Zap } from "lucide-react";
 
-import { frameTimes, scenes } from "@/lib/sample";
+import { api, inDesktopApp, type Report } from "@/lib/api";
+import { useBenchmarks } from "@/lib/benchmarks";
+import { cn } from "@/lib/cn";
+import { formatTime } from "@/lib/format";
+import { useScan } from "@/lib/scan";
 import { useApp } from "@/store/app";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -12,103 +17,190 @@ import { Segmented } from "@/components/ui/Segmented";
 import { StatCard } from "@/components/ui/StatCard";
 import { LineChart } from "@/components/charts/AreaChart";
 
-type Scene = "all" | (typeof scenes)[number]["id"];
+type Length = "30" | "60" | "120";
 
 export function Benchmark() {
-  const { t } = useTranslation();
-  const go = useApp((s) => s.go);
-  const [scene, setScene] = useState<Scene>("all");
-  const frames = useMemo(() => frameTimes(), []);
-  const shown = useMemo(() => {
-    if (scene === "all") return frames;
-    const i = scenes.findIndex((s) => s.id === scene);
-    const q = frames.length / 4;
-    return frames.slice(i * q, (i + 1) * q);
-  }, [frames, scene]);
-  const cpu = 68;
+  const { t, i18n } = useTranslation();
+  const qc = useQueryClient();
+  const notify = useApp((s) => s.notify);
+  const reports = useBenchmarks();
+  const status = useQuery({ queryKey: ["gameStatus"], queryFn: api.gameStatus, refetchInterval: 5000 });
+  const [length, setLength] = useState<Length>("60");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+
+  const run = useMutation({
+    mutationFn: (seconds: number) => api.runBenchmark(seconds),
+    onMutate: () => setStartedAt(Date.now()),
+    onSuccess: (r) => {
+      setSelectedId(r.id);
+      void qc.invalidateQueries({ queryKey: ["benchmarks"] });
+    },
+    onError: (e) => notify(t("errors.generic", { message: String(e) }), "error"),
+    onSettled: () => setStartedAt(null),
+  });
+
+  const list = reports.data ?? [];
+  const selected = list.find((r) => r.id === selectedId) ?? list[0];
+  const previous = selected ? list[list.indexOf(selected) + 1] : undefined;
+  // The browser preview has no game, so let it fake a run.
+  const canRun = !inDesktopApp || !!status.data?.running;
+
+  const controls = (
+    <>
+      <Segmented<Length>
+        label={t("benchmark.length")}
+        value={length}
+        onChange={setLength}
+        options={(["30", "60", "120"] as const).map((v) => ({ value: v, label: t("benchmark.seconds", { n: v }) }))}
+      />
+      <Button variant="primary" disabled={!canRun || run.isPending} title={canRun ? undefined : t("benchmark.needGame")} onClick={() => run.mutate(Number(length))}>
+        <Play size={14} />
+        {list.length ? t("benchmark.runAgain") : t("benchmark.start")}
+      </Button>
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-3.5">
-      <PageTitle
-        title={t("benchmark.title")}
-        subtitle={`${t("benchmark.subtitle")} · ${t("common.sampleData")}`}
-        actions={
-          <>
-            <Chip tone="outline" className="h-[34px] px-3">
-              CODE RO-7KQ2-91
-            </Chip>
-            <Button>
-              <GitCompare size={14} />
-              {t("benchmark.compare")}
-            </Button>
-            <Button variant="primary" onClick={() => go("optimize")}>
-              <Zap size={14} />
-              {t("benchmark.optimizeFrom")}
-            </Button>
-          </>
-        }
-      />
+      <PageTitle title={t("benchmark.title")} subtitle={selected ? `${t("benchmark.latest")} · ${formatTime(selected.startedAt, i18n.language)}` : undefined} actions={controls} />
+      {run.isPending && startedAt && <Progress startedAt={startedAt} seconds={Number(length)} />}
+      {!canRun && !run.isPending && <p className="m-0 text-[13px] text-warn">{t("benchmark.needGame")}</p>}
+      {reports.isSuccess && list.length === 0 && !run.isPending && <EmptyState />}
+      {selected && <ReportView report={selected} previous={previous} />}
+      {list.length > 0 && <Runs reports={list} selectedId={selected?.id} onSelect={setSelectedId} />}
+      <p className="m-0 text-xs text-fg-muted">{t("benchmark.credit")}</p>
+    </div>
+  );
+}
 
-      <div className="grid grid-cols-4 gap-3">
-        <StatCard label={t("overview.avgFps")} value={118} unit={t("common.fps")} footer={<Chip tone="good">{t("benchmark.vsLast", { arrow: "▲", n: 6 })}</Chip>} />
-        <StatCard label={t("overview.low1")} value={71} unit={t("common.fps")} footer={<Chip tone="good">{t("benchmark.vsLast", { arrow: "▲", n: 4 })}</Chip>} />
-        <StatCard label={t("benchmark.low01")} value={38} unit={t("common.fps")} footer={<Chip tone="bad">{t("benchmark.vsLast", { arrow: "▼", n: 2 })}</Chip>} />
-        <StatCard label={t("benchmark.stutters")} value={14} footer={<Chip tone="warn">{t("benchmark.inScene", { n: 9 })}</Chip>} />
+function Progress({ startedAt, seconds }: { startedAt: number; seconds: number }) {
+  const { t } = useTranslation();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+  const elapsed = (now - startedAt) / 1000;
+  const left = Math.max(0, Math.ceil(seconds - elapsed));
+  return (
+    <Card>
+      <div className="text-sm">{left > 0 ? t("benchmark.recording", { left }) : t("benchmark.finishing")}</div>
+      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-segment">
+        <div className="h-full bg-lime transition-[width]" style={{ width: `${Math.min(100, (elapsed / seconds) * 100)}%` }} />
       </div>
+    </Card>
+  );
+}
 
+function EmptyState() {
+  const { t } = useTranslation();
+  return (
+    <Card className="py-8 text-center">
+      <div className="text-base font-semibold">{t("benchmark.emptyTitle")}</div>
+      <p className="mx-auto mb-0 mt-2 max-w-lg text-[13px] text-fg-soft">{t("benchmark.emptyBody")}</p>
+      <p className="mx-auto mb-0 mt-2 max-w-lg text-xs text-fg-muted">{t("benchmark.adminNote")}</p>
+    </Card>
+  );
+}
+
+function Delta({ now, before, higherIsBetter = true }: { now: number; before?: number; higherIsBetter?: boolean }) {
+  const { t } = useTranslation();
+  if (before === undefined) return <Chip>{t("benchmark.first")}</Chip>;
+  const d = Math.round((now - before) * 10) / 10;
+  if (d === 0) return <Chip>±0</Chip>;
+  const good = higherIsBetter ? d > 0 : d < 0;
+  return <Chip tone={good ? "good" : "bad"}>{t("benchmark.vsPrev", { arrow: d > 0 ? "▲" : "▼", n: Math.abs(d) })}</Chip>;
+}
+
+function ReportView({ report, previous }: { report: Report; previous?: Report }) {
+  const { t } = useTranslation();
+  const go = useApp((s) => s.go);
+  const hz = useScan().data?.scan.display?.refreshHz;
+  const cpu = report.cpuBoundPercent;
+  return (
+    <>
+      <div className="grid grid-cols-4 gap-3">
+        <StatCard label={t("overview.avgFps")} value={Math.round(report.avgFps)} unit={t("common.fps")} footer={<Delta now={report.avgFps} before={previous?.avgFps} />} />
+        <StatCard label={t("overview.low1")} value={Math.round(report.low1Fps)} unit={t("common.fps")} footer={<Delta now={report.low1Fps} before={previous?.low1Fps} />} />
+        <StatCard label={t("benchmark.low01")} value={Math.round(report.low01Fps)} unit={t("common.fps")} footer={<Delta now={report.low01Fps} before={previous?.low01Fps} />} />
+        <StatCard
+          label={t("benchmark.stutters")}
+          value={report.stutters}
+          footer={<Delta now={report.stutters} before={previous?.stutters} higherIsBetter={false} />}
+        />
+      </div>
       <Card>
         <CardHeader
           title={t("benchmark.frameTime")}
-          note={t("benchmark.frameTimeNote")}
-          aside={
-            <Segmented<Scene>
-              label={t("benchmark.scene")}
-              value={scene}
-              onChange={setScene}
-              options={[{ value: "all", label: t("benchmark.allScenes") }, ...scenes.map((s) => ({ value: s.id, label: t(`benchmark.scenes.${s.id}`) }))]}
-            />
-          }
+          note={hz ? t("benchmark.frameTimeNoteReal", { hz }) : t("benchmark.frameTimeNoteNoHz")}
+          aside={<span className="tabular text-xs text-fg-muted">{t("benchmark.frames", { n: report.frames.toLocaleString() })}</span>}
         />
-        <LineChart values={shown} height={180} label={t("benchmark.frameTime")} refLine={1000 / 165} />
+        <LineChart values={report.frameTimesMs} height={180} label={t("benchmark.frameTime")} refLine={hz ? 1000 / hz : undefined} />
       </Card>
+      <Card>
+        {cpu === null ? (
+          <p className="m-0 text-[13px] text-fg-muted">{t("benchmark.noGpu")}</p>
+        ) : (
+          <>
+            <div className="flex items-start justify-between gap-4">
+              <CardHeader title={t("benchmark.cpuLimits", { n: Math.round(cpu) })} />
+              <Button variant="ghost" onClick={() => go("tweaks")}>
+                <Zap size={14} />
+                {t("nav.tweaks")}
+              </Button>
+            </div>
+            <div className="mt-1 flex h-2.5 overflow-hidden rounded-full bg-segment">
+              <div className="bg-data" style={{ width: `${cpu}%` }} />
+              <div className="bg-[#2f3a55]" style={{ width: `${100 - cpu}%` }} />
+            </div>
+            <div className="tabular mt-2 flex justify-between text-xs text-fg-muted">
+              <span>{t("benchmark.cpuBound", { n: Math.round(cpu) })}</span>
+              <span>{t("benchmark.gpuBound", { n: Math.round(100 - cpu) })}</span>
+            </div>
+            <p className="mb-0 mt-3 text-[13px] text-fg-soft">{cpu >= 50 ? t("benchmark.tipCpu") : t("benchmark.tipGpu")}</p>
+          </>
+        )}
+      </Card>
+    </>
+  );
+}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
-        <Card>
-          <CardHeader title={t("benchmark.cpuLimits", { n: cpu })} />
-          <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-segment">
-            <div className="bg-data" style={{ width: `${cpu}%` }} />
-            <div className="bg-[#2f3a55]" style={{ width: `${100 - cpu}%` }} />
-          </div>
-          <div className="tabular mt-2 flex justify-between text-xs text-fg-muted">
-            <span>{t("benchmark.cpuBound", { n: cpu })}</span>
-            <span>{t("benchmark.gpuBound", { n: 100 - cpu })}</span>
-          </div>
-          <p className="mb-0 mt-3 text-[13px] text-fg-soft">{t("benchmark.boundTip")}</p>
-        </Card>
-        <Card>
-          <CardHeader title={t("benchmark.byScene")} />
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="text-left text-xs text-fg-muted">
-                <th className="py-1.5 font-normal">{t("benchmark.scene")}</th>
-                <th className="py-1.5 text-right font-normal">{t("benchmark.avg")}</th>
-                <th className="py-1.5 text-right font-normal">1%</th>
-                <th className="py-1.5 text-right font-normal">{t("benchmark.stut")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scenes.map((s) => (
-                <tr key={s.id} className="border-t border-line">
-                  <td className="py-1.5">{t(`benchmark.scenes.${s.id}`)}</td>
-                  <td className="tabular py-1.5 text-right">{s.avg}</td>
-                  <td className="tabular py-1.5 text-right">{s.low}</td>
-                  <td className={`tabular py-1.5 text-right ${s.stutters > 5 ? "text-warn" : ""}`}>{s.stutters}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+function Runs({ reports, selectedId, onSelect }: { reports: Report[]; selectedId?: string; onSelect: (id: string) => void }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <Card className="p-0">
+      <div className="border-b border-line px-[18px] py-3">
+        <h2 className="m-0 text-sm font-semibold">{t("benchmark.runs")}</h2>
       </div>
-    </div>
+      <table className="w-full border-collapse text-[13px]">
+        <thead>
+          <tr className="text-left text-xs text-fg-muted">
+            <th className="px-[18px] py-2 font-normal">{t("benchmark.when")}</th>
+            <th className="py-2 text-right font-normal">{t("benchmark.lengthCol")}</th>
+            <th className="py-2 text-right font-normal">{t("benchmark.avg")}</th>
+            <th className="py-2 text-right font-normal">1%</th>
+            <th className="py-2 text-right font-normal">0.1%</th>
+            <th className="px-[18px] py-2 text-right font-normal">{t("benchmark.stut")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {reports.map((r) => (
+            <tr
+              key={r.id}
+              onClick={() => onSelect(r.id)}
+              className={cn("cursor-pointer border-t border-line hover:bg-raised", r.id === selectedId && "bg-raised")}
+            >
+              <td className="tabular px-[18px] py-2">{formatTime(r.startedAt, i18n.language)}</td>
+              <td className="tabular py-2 text-right text-fg-muted">{t("benchmark.seconds", { n: r.durationS })}</td>
+              <td className="tabular py-2 text-right">{Math.round(r.avgFps)}</td>
+              <td className="tabular py-2 text-right">{Math.round(r.low1Fps)}</td>
+              <td className="tabular py-2 text-right">{Math.round(r.low01Fps)}</td>
+              <td className={cn("tabular px-[18px] py-2 text-right", r.stutters > 5 && "text-warn")}>{r.stutters}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   );
 }

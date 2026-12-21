@@ -10,24 +10,6 @@ export const sparkLow = [64, 63, 65, 66, 69, 66, 66, 64, 62, 61, 60, 60, 59, 61,
 export const sparkHealth = [70, 73, 71, 73, 72, 72, 76, 77, 77, 78, 81, 81, 82, 80, 79, 78, 75, 72, 68, 67];
 export const sparkChanges = [0, 1, 1, 1, 2, 2, 3, 3, 3, 3, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4];
 
-export const scenes = [
-  { id: "compound", avg: 112, low: 66, stutters: 3 },
-  { id: "monument", avg: 94, low: 48, stutters: 9 },
-  { id: "field", avg: 138, low: 92, stutters: 1 },
-  { id: "coast", avg: 128, low: 81, stutters: 1 },
-] as const;
-
-/** Deterministic pseudo-random frame times for the frame-time chart. */
-export function frameTimes(n = 240): number[] {
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  return Array.from({ length: n }, (_, i) => {
-    const sceneBase = [8.9, 10.6, 7.2, 7.8][Math.floor((i / n) * 4)];
-    const spike = rnd() > 0.975 ? 18 + rnd() * 30 : 0;
-    return sceneBase + (rnd() - 0.5) * 2.4 + spike;
-  });
-}
-
 export const optimizeLog = [
   { key: "baseline", delta: "71", status: "measured" },
   { key: "presetCompetitive", delta: "+7", status: "kept" },

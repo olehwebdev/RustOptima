@@ -1,5 +1,6 @@
 //! Commands the UI calls through `invoke`. Each returns plain JSON.
 
+use optima_core::capture::{self, Report, ReportStore};
 use optima_core::health::{self, Check};
 use optima_core::history::{Change, History};
 use optima_core::scan::{self, PcScan};
@@ -54,6 +55,51 @@ pub async fn scan_pc(state: State<'_, AppState>) -> Result<ScanReport> {
     })
     .await
     .map_err(|e| Error::Invalid(e.to_string()))
+}
+
+/// Seconds a capture may last, so a typo can't start an hour-long run.
+const MAX_CAPTURE_S: u32 = 300;
+
+/// PresentMon ships next to the app's own executable as a Tauri sidecar.
+fn presentmon_path() -> Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().ok_or(Error::Invalid("no app folder".into()))?;
+    Ok(dir.join(if cfg!(windows) {
+        "presentmon.exe"
+    } else {
+        "presentmon"
+    }))
+}
+
+/// Records `seconds` of frame times from the running game and saves a report.
+#[tauri::command]
+pub async fn run_benchmark(state: State<'_, AppState>, seconds: u32) -> Result<Report> {
+    if !game::is_game_running() {
+        return Err(Error::Invalid(
+            "start Rust and join a server first; the benchmark measures the running game".into(),
+        ));
+    }
+    let seconds = seconds.clamp(10, MAX_CAPTURE_S);
+    let presentmon = presentmon_path()?;
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = capture::run(&presentmon, seconds, &data_dir.join("captures"))?;
+        ReportStore {
+            dir: data_dir.join("benchmarks"),
+        }
+        .save(&report)?;
+        Ok(report)
+    })
+    .await
+    .map_err(|e| Error::Invalid(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn list_benchmarks(state: State<'_, AppState>) -> Result<Vec<Report>> {
+    ReportStore {
+        dir: state.data_dir.join("benchmarks"),
+    }
+    .list()
 }
 
 #[tauri::command]
