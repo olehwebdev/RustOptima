@@ -23,7 +23,16 @@ Early scaffold. What works today:
 
 - **Graphics** (Graphics screen): Rust's own graphics settings from `cfg/client.cfg`, with Competitive, Balanced and Visual presets and an explanation and FPS cost for each. Only settings present in the player's file are shown. Changes are applied together, refused while the game runs (Rust rewrites the file on exit), snapshotted, and undone from History; if one write fails, the rest of that batch is rolled back.
 
-- **Auto-optimize** (Auto-optimize screen): an A/B loop that keeps a change only when it measurably helps on this PC. Two baseline recordings give the reference and the run-to-run noise band (at least 2% for average FPS, 3% for the 1% low). Then each candidate (power plan and Game Mode live; the costliest graphics settings and a few config tweaks with a restart) is applied, recorded and kept only if average FPS or the 1% low rises beyond the noise without the other falling beyond it; anything else is undone. Config changes need Rust closed, so the app closes Rust, writes the change, starts it again through Steam and waits for the player to rejoin and press Ctrl+Shift+B (or the button on screen). Runs are time-boxed (Quick: 30 s recordings in 15 min; Deep: 60 s in 45 min), stop on request, and end with a final check: if the result is worse than the baseline, every change of the run is undone. One PresentMon session covers the whole run, so there is one admin prompt. Reports are saved locally.
+- **Auto-optimize** (Auto-optimize screen): an A/B loop that keeps a change only when it measurably helps on this PC.
+  - **Baseline:** three recordings give the reference and the noise band: twice their standard deviation, and at least 3% for average FPS and 5% for the 1% low (5% and 8% for changes that need a restart, because rejoining a server moves FPS by itself). A run held at an FPS limit is refused, and a recording with Rust in the background is repeated.
+  - **Each change** is applied and recorded. If average FPS or the 1% low rises beyond the band without the other falling beyond it, it is recorded again, and kept only if the mean still does. Anything else is undone.
+  - **Restarts:** config changes need Rust closed, so the app closes Rust, writes the change, starts it again through Steam and waits for the player to rejoin and press Ctrl+Shift+B (or the button on screen).
+  - **Modes:** Quick (30 s recordings, 15 min) tests graphics settings a group at a time; Deep (60 s, 45 min) tests them one by one. The clock starts when the player is in position.
+  - **Final check:** two recordings must confirm the gain over the baseline, or every change of the run is undone. Stopping undoes whatever was not kept, and if the app closes mid-run, the change being tested is undone at the next start.
+
+  One PresentMon session covers the whole run, so there is one admin prompt. Reports are saved locally.
+
+- **Safety of the app's own data:** the snapshot is on disk before a setting is written, history and settings are saved atomically with a backup, and a damaged file is set aside instead of stopping the app. Only one copy of the app runs, and recordings and setting changes never overlap.
 
 Not yet built: temperatures (sensor sidecar), the elevated helper for admin-only settings and CPU affinity, accounts and billing.
 
