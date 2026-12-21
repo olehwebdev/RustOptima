@@ -11,6 +11,7 @@ import { ComingSoon } from "@/pages/ComingSoon";
 import { History } from "@/pages/History";
 import { Labs } from "@/pages/Labs";
 import { Optimize } from "@/pages/Optimize";
+import { System } from "@/pages/System";
 import { Overview } from "@/pages/Overview";
 import { Tweaks } from "@/pages/Tweaks";
 
@@ -41,8 +42,9 @@ function PageView({ page }: { page: Page }) {
       return <History />;
     case "labs":
       return <Labs />;
-    case "graphics":
     case "system":
+      return <System />;
+    case "graphics":
     case "launch":
       return <ComingSoon title={t(`nav.${page}`)} phase="MVP" />;
     case "binds":

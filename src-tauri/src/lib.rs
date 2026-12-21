@@ -14,6 +14,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::system_info,
             commands::game_status,
+            commands::scan_pc,
             commands::list_tweaks,
             commands::tweak_current_value,
             commands::apply_tweak,
