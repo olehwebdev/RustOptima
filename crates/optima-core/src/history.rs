@@ -154,10 +154,25 @@ impl History {
         targets: &dyn Targets,
         game_running: bool,
     ) -> Result<Option<Change>> {
+        let (kind, key, value) = resolve(&tweak.action)?;
+        self.apply_value(tweak.id, kind, key, value, targets, game_running)
+    }
+
+    /// Writes one value with the same snapshot, read-back and record steps
+    /// as a tweak. `source_id` names what made the change, such as a tweak
+    /// id or `graphics:<setting>`.
+    pub fn apply_value(
+        &mut self,
+        source_id: &str,
+        kind: TargetKind,
+        key: &str,
+        value: &str,
+        targets: &dyn Targets,
+        game_running: bool,
+    ) -> Result<Option<Change>> {
         if game_running {
             return Err(Error::GameRunning);
         }
-        let (kind, key, value) = resolve(&tweak.action)?;
         let target = targets.get(kind)?;
         let before = target.read(key)?;
         if before
@@ -180,7 +195,7 @@ impl History {
         self.next_id += 1;
         let change = Change {
             id: self.next_id,
-            tweak_id: tweak.id.to_string(),
+            tweak_id: source_id.to_string(),
             target_kind: kind,
             target: target.name(),
             key: key.to_string(),
@@ -192,6 +207,34 @@ impl History {
         self.changes.push(change.clone());
         self.persist()?;
         Ok(Some(change))
+    }
+
+    /// Applies several values as one step: if any write fails, the ones
+    /// already written in this call are undone before the error is returned.
+    pub fn apply_values(
+        &mut self,
+        values: &[(String, TargetKind, String, String)],
+        targets: &dyn Targets,
+        game_running: bool,
+    ) -> Result<Vec<Change>> {
+        if game_running {
+            return Err(Error::GameRunning);
+        }
+        let mut done: Vec<Change> = Vec::new();
+        for (source, kind, key, value) in values {
+            match self.apply_value(source, *kind, key, value, targets, false) {
+                Ok(Some(c)) => done.push(c),
+                Ok(None) => {}
+                Err(e) => {
+                    for c in done.iter().rev() {
+                        // Best effort: the original error is the one to report.
+                        let _ = self.undo(c.id, targets, false);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(done)
     }
 
     pub fn undo(&mut self, id: u64, targets: &dyn Targets, game_running: bool) -> Result<Change> {
@@ -355,6 +398,41 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(history.changes().count(), 0);
+    }
+
+    #[test]
+    fn a_failed_batch_undoes_what_it_already_wrote() {
+        let original = "grass.quality \"0\"\r\n";
+        let (mut t, mut history) = setup(original);
+        t.steam.steam_running = true;
+        let batch = vec![
+            (
+                "graphics:grass-quality".to_string(),
+                TargetKind::GameConfig,
+                "grass.quality".to_string(),
+                "50".to_string(),
+            ),
+            (
+                "x".to_string(),
+                TargetKind::LaunchOptions,
+                "-gc.buffer".to_string(),
+                "4096".to_string(),
+            ),
+        ];
+        assert!(matches!(
+            history.apply_values(&batch, &t, false),
+            Err(Error::SteamRunning)
+        ));
+        assert_eq!(std::fs::read_to_string(&t.game.path).unwrap(), original);
+        assert!(history.changes().all(|c| c.status == ChangeStatus::Undone));
+        // Without the failing value the batch goes through and records it.
+        let ok = history.apply_values(&batch[..1], &t, false).unwrap();
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0].tweak_id, "graphics:grass-quality");
+        assert!(matches!(
+            history.apply_values(&batch[..1], &t, true),
+            Err(Error::GameRunning)
+        ));
     }
 
     #[test]

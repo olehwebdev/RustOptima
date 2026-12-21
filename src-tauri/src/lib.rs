@@ -23,6 +23,9 @@ pub fn run() {
             commands::undo_change,
             commands::undo_all,
             commands::list_history,
+            commands::graphics_catalog,
+            commands::graphics_values,
+            commands::apply_graphics,
             commands::get_settings,
             commands::save_settings,
         ])

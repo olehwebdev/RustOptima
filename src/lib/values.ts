@@ -23,6 +23,14 @@ export function displayValue(key: string, value: string | null, t: TFunction): s
   }
 }
 
+/** Display name of whatever made a change: a tweak or a graphics setting. */
+export function changeName(sourceId: string, t: TFunction): string {
+  return sourceId.startsWith(GRAPHICS_PREFIX) ? t(`graphics.items.${sourceId.slice(GRAPHICS_PREFIX.length)}.name`) : t(`tweaks.items.${sourceId}.name`);
+}
+
+/** Mirrors `graphics::HISTORY_PREFIX`. */
+export const GRAPHICS_PREFIX = "graphics:";
+
 export const SOURCE_BY_TARGET = {
   gameConfig: "gameConfig",
   launchOptions: "launchOption",

@@ -88,6 +88,24 @@ export interface Report {
   frameTimesMs: number[];
 }
 
+export type GraphicsControl =
+  | { kind: "range"; min: number; max: number; step: number }
+  | { kind: "toggle" }
+  | { kind: "choice"; options: string[] };
+export type GraphicsGroup = "distance" | "shadows" | "foliage" | "water" | "effects";
+export type Cost = "low" | "medium" | "high";
+export type Preset = "competitive" | "balanced" | "visual";
+
+export interface GraphicsSetting {
+  id: string;
+  key: string;
+  group: GraphicsGroup;
+  control: GraphicsControl;
+  cost: Cost;
+  /** Competitive, Balanced, Visual. */
+  presets: [string, string, string];
+}
+
 export interface GameStatus {
   running: boolean;
   steamRunning: boolean;
@@ -114,6 +132,10 @@ export const api = {
   undoChange: (id: number) => call<Change>("undo_change", { id }),
   undoAll: () => call<Change[]>("undo_all"),
   listHistory: () => call<Change[]>("list_history"),
+  graphicsCatalog: () => call<GraphicsSetting[]>("graphics_catalog"),
+  /** Current client.cfg values by setting id; settings missing from the file are left out. */
+  graphicsValues: () => call<Record<string, string>>("graphics_values"),
+  applyGraphics: (values: Record<string, string>) => call<Change[]>("apply_graphics", { values }),
   getSettings: () => call<Settings>("get_settings"),
   saveSettings: (settings: Settings) => call<Settings>("save_settings", { settings }),
 };
@@ -162,6 +184,72 @@ export function resolve(action: Action): [TargetKind, string, string] {
     }
   }
 }
+
+// Mirrors crates/optima-core/src/graphics.rs.
+const rng = (min: number, max: number, step: number): GraphicsControl => ({ kind: "range", min, max, step });
+const TOG: GraphicsControl = { kind: "toggle" };
+const g = (id: string, key: string, group: GraphicsGroup, control: GraphicsControl, cost: Cost, presets: [string, string, string]): GraphicsSetting => ({
+  id,
+  key,
+  group,
+  control,
+  cost,
+  presets,
+});
+const MOCK_GRAPHICS: GraphicsSetting[] = [
+  g("draw-distance", "graphics.drawdistance", "distance", rng(500, 2500, 50), "high", ["1500", "2000", "2500"]),
+  g("lod-bias", "graphics.lodbias", "distance", rng(0.25, 5, 0.25), "high", ["0.5", "1", "2"]),
+  g("mesh-quality", "mesh.quality", "distance", rng(0, 100, 10), "medium", ["0", "50", "100"]),
+  g("terrain-quality", "terrain.quality", "distance", rng(0, 100, 10), "medium", ["0", "50", "100"]),
+  g("decor-quality", "decor.quality", "distance", rng(0, 100, 10), "low", ["0", "50", "100"]),
+  g("anisotropic", "graphics.af", "distance", { kind: "choice", options: ["1", "2", "4", "8", "16"] }, "low", ["1", "4", "16"]),
+  g("parallax", "graphics.parallax", "distance", rng(0, 2, 1), "medium", ["0", "1", "2"]),
+  g("shadow-quality", "graphics.shadowmode", "shadows", rng(0, 2, 1), "high", ["1", "1", "2"]),
+  g("shadow-lights", "graphics.shadowlights", "shadows", rng(0, 2, 1), "medium", ["0", "1", "2"]),
+  g("contact-shadows", "graphics.contactshadows", "shadows", TOG, "medium", ["False", "False", "True"]),
+  g("aggressive-shadow-lod", "graphics.aggressiveshadowlod", "shadows", TOG, "medium", ["True", "True", "False"]),
+  g("ambient-occlusion", "effects.ao", "shadows", TOG, "medium", ["False", "False", "True"]),
+  g("tree-quality", "tree.quality", "foliage", rng(0, 600, 10), "high", ["50", "200", "400"]),
+  g("tree-meshes", "tree.meshes", "foliage", rng(10, 300, 10), "medium", ["50", "100", "200"]),
+  g("grass-quality", "grass.quality", "foliage", rng(0, 100, 10), "medium", ["0", "50", "100"]),
+  g("grass-displacement", "grass.displacement", "foliage", TOG, "low", ["False", "True", "True"]),
+  g("water-quality", "water.quality", "water", rng(0, 2, 1), "medium", ["0", "1", "2"]),
+  g("water-reflections", "water.reflections", "water", rng(0, 2, 1), "medium", ["0", "1", "2"]),
+  g("particle-quality", "particle.quality", "effects", rng(0, 100, 10), "low", ["0", "50", "100"]),
+  g("advanced-weather", "graphics.advancedweather", "effects", TOG, "low", ["False", "True", "True"]),
+  g("bloom", "effects.bloom", "effects", TOG, "low", ["False", "True", "True"]),
+  g("sun-shafts", "effects.shafts", "effects", TOG, "low", ["False", "False", "True"]),
+  g("lens-dirt", "effects.lensdirt", "effects", TOG, "low", ["False", "False", "True"]),
+  g("vignette", "effects.vignet", "effects", TOG, "low", ["False", "False", "True"]),
+  g("sharpen", "effects.sharpen", "effects", TOG, "low", ["True", "True", "True"]),
+];
+// A real player's client.cfg, minus one key to show how missing settings are hidden.
+const mockGraphics: Record<string, string> = {
+  "graphics.drawdistance": "1506",
+  "graphics.lodbias": "0.5",
+  "mesh.quality": "0",
+  "terrain.quality": "0",
+  "decor.quality": "0",
+  "graphics.af": "1",
+  "graphics.parallax": "0",
+  "graphics.shadowmode": "2",
+  "graphics.shadowlights": "1",
+  "graphics.contactshadows": "False",
+  "graphics.aggressiveshadowlod": "True",
+  "effects.ao": "False",
+  "tree.quality": "10",
+  "tree.meshes": "10",
+  "grass.quality": "0",
+  "grass.displacement": "False",
+  "water.quality": "0",
+  "water.reflections": "0",
+  "particle.quality": "0",
+  "graphics.advancedweather": "True",
+  "effects.bloom": "False",
+  "effects.shafts": "False",
+  "effects.lensdirt": "False",
+  "effects.sharpen": "True",
+};
 
 const mockConfig: Record<string, string> = { "gameConfig:grass.distance": "100", "windows:powerPlan": BALANCED };
 const mockHistory: Change[] = [];
@@ -261,9 +349,11 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
     case "undo_change": {
       const change = mockHistory.find((c) => c.id === args.id);
       if (!change) throw `unknown change: ${String(args.id)}`;
-      const slot = `${change.targetKind}:${change.key}`;
-      if (change.before === null) delete mockConfig[slot];
-      else mockConfig[slot] = change.before;
+      // Graphics settings keep their own mock file.
+      const store = change.tweakId.startsWith("graphics:") ? mockGraphics : mockConfig;
+      const slot = store === mockGraphics ? change.key : `${change.targetKind}:${change.key}`;
+      if (change.before === null) delete store[slot];
+      else store[slot] = change.before;
       change.status = "undone";
       return change;
     }
@@ -271,6 +361,33 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
       const undone = [...mockHistory].reverse().filter((c) => c.status === "active");
       for (const c of undone) await mock("undo_change", { id: c.id });
       return undone;
+    }
+    case "graphics_catalog":
+      return MOCK_GRAPHICS;
+    case "graphics_values":
+      return Object.fromEntries(MOCK_GRAPHICS.filter((s) => s.key in mockGraphics).map((s) => [s.id, mockGraphics[s.key]]));
+    case "apply_graphics": {
+      const values = args.values as Record<string, string>;
+      const out: Change[] = [];
+      for (const s of MOCK_GRAPHICS) {
+        const v = values[s.id];
+        if (v === undefined || mockGraphics[s.key]?.toLowerCase() === v.toLowerCase()) continue;
+        const change: Change = {
+          id: mockHistory.length + 1,
+          tweakId: `graphics:${s.id}`,
+          targetKind: "gameConfig",
+          target: "client.cfg",
+          key: s.key,
+          before: mockGraphics[s.key] ?? null,
+          after: v,
+          appliedAt: Math.floor(Date.now() / 1000),
+          status: "active",
+        };
+        mockGraphics[s.key] = v;
+        mockHistory.push(change);
+        out.push(change);
+      }
+      return out;
     }
     case "list_history":
       return [...mockHistory].reverse();

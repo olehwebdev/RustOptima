@@ -1,9 +1,12 @@
 //! Commands the UI calls through `invoke`. Each returns plain JSON.
 
+use std::collections::HashMap;
+
 use optima_core::capture::{self, Report, ReportStore};
 use optima_core::config_file::ConfigFile;
+use optima_core::graphics::{self, GraphicsSetting};
 use optima_core::health::{self, Check};
-use optima_core::history::{Change, History};
+use optima_core::history::{Change, History, TargetKind};
 use optima_core::scan::{self, PcScan};
 use optima_core::settings::Settings;
 use optima_core::system::SystemInfo;
@@ -175,4 +178,53 @@ pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<S
     settings.save(&state.settings_path())?;
     *state.settings.lock().unwrap() = settings.clone();
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn graphics_catalog() -> Vec<GraphicsSetting> {
+    graphics::catalog()
+}
+
+/// Current value of every graphics setting in the game's client.cfg, by
+/// setting id. A setting whose key is not in the file is left out, and the
+/// screen does not offer it.
+#[tauri::command]
+pub fn graphics_values(state: State<'_, AppState>) -> Result<HashMap<String, String>> {
+    let install = state.install_dir().ok_or(Error::GameNotFound)?;
+    let cfg = ConfigFile::load(&game::client_cfg(&install))?;
+    Ok(graphics::catalog()
+        .into_iter()
+        .filter_map(|s| cfg.get(s.key).map(|v| (s.id.to_string(), v.to_string())))
+        .collect())
+}
+
+/// Writes graphics settings to client.cfg as one step, each with a
+/// snapshot for undo. Refused while the game runs, because Rust rewrites
+/// client.cfg when it closes.
+#[tauri::command]
+pub fn apply_graphics(
+    state: State<'_, AppState>,
+    values: HashMap<String, String>,
+) -> Result<Vec<Change>> {
+    let mut batch = Vec::new();
+    for (id, value) in &values {
+        let setting = graphics::find(id)
+            .ok_or_else(|| Error::Invalid(format!("unknown graphics setting: {id}")))?;
+        batch.push((
+            format!("{}{}", graphics::HISTORY_PREFIX, setting.id),
+            TargetKind::GameConfig,
+            setting.key.to_string(),
+            setting.normalize(value)?,
+        ));
+    }
+    // Same order every time, so the history reads in catalog order.
+    let order: Vec<&str> = graphics::catalog().iter().map(|s| s.key).collect();
+    batch.sort_by_key(|(_, _, key, _)| order.iter().position(|k| k == key));
+    let targets = state.targets();
+    let running = game::is_game_running();
+    state
+        .history
+        .lock()
+        .unwrap()
+        .apply_values(&batch, &targets, running)
 }
