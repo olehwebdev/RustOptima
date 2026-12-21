@@ -91,6 +91,12 @@ pub const KNOWN_BACKGROUND_APPS: &[(&str, &str)] = &[
     ("wallpaper32.exe", "Wallpaper Engine"),
     ("wallpaper64.exe", "Wallpaper Engine"),
     ("outplayed.exe", "Outplayed"),
+    // NVIDIA app and GeForce Experience keep their overlay process running
+    // whenever the in-game overlay is switched on.
+    ("nvidia overlay.exe", "NVIDIA overlay"),
+    ("nvidia share.exe", "NVIDIA overlay"),
+    ("amdow.exe", "AMD Radeon overlay"),
+    ("gamebar.exe", "Xbox Game Bar"),
 ];
 
 pub fn scan(install_dir: Option<&Path>) -> PcScan {
@@ -118,12 +124,17 @@ fn running_background_apps() -> Vec<String> {
         .values()
         .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
         .collect();
-    let mut found: Vec<String> = KNOWN_BACKGROUND_APPS
-        .iter()
-        .filter(|(exe, _)| names.iter().any(|n| n == exe))
-        .map(|(_, label)| label.to_string())
-        .collect();
-    found.dedup();
+    matching_apps(&names)
+}
+
+/// Labels of the known apps among `names` (lowercase process names), each once.
+fn matching_apps(names: &[String]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (exe, label) in KNOWN_BACKGROUND_APPS {
+        if names.iter().any(|n| n == exe) && !found.iter().any(|f| f == label) {
+            found.push(label.to_string());
+        }
+    }
     found
 }
 
@@ -244,6 +255,19 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_nvidia_overlay_once() {
+        let names: Vec<String> = [
+            "explorer.exe",
+            "nvidia overlay.exe",
+            "nvidia share.exe",
+            "obs64.exe",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(matching_apps(&names), ["OBS Studio", "NVIDIA overlay"]);
+    }
 
     #[test]
     fn parses_cim_dates() {

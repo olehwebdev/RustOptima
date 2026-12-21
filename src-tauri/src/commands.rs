@@ -124,7 +124,7 @@ pub fn tweak_current_value(state: State<'_, AppState>, id: String) -> Result<Opt
 }
 
 #[tauri::command]
-pub fn apply_tweak(state: State<'_, AppState>, id: String) -> Result<Change> {
+pub fn apply_tweak(state: State<'_, AppState>, id: String) -> Result<Option<Change>> {
     let tweak = tweaks::find(&id).ok_or(Error::UnknownTweak(id))?;
     let targets = state.targets();
     let running = game::is_game_running();

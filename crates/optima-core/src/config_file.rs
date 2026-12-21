@@ -1,8 +1,9 @@
 //! Reader and writer for the game's console-variable config files
 //! (`cfg/client.cfg` and friends), where each line is `name "value"`.
 //!
-//! Lines we do not change are written back byte for byte, so applying one
-//! tweak never reformats the rest of the player's file.
+//! Lines we do not change are written back byte for byte, and the file keeps
+//! its line endings (CRLF or LF) and its final newline, so applying a tweak
+//! and undoing it restores the original file exactly.
 
 use std::fs;
 use std::path::Path;
@@ -11,19 +12,54 @@ use crate::Result;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Line {
-    Entry { key: String, value: String },
+    /// `original` is the line as read and the value it held; the line is
+    /// written back as read whenever the value matches it again.
+    Entry {
+        key: String,
+        value: String,
+        original: Option<(String, String)>,
+    },
     Other(String),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigFile {
     lines: Vec<Line>,
+    eol: &'static str,
+    final_newline: bool,
 }
+
+impl Default for ConfigFile {
+    fn default() -> Self {
+        Self {
+            lines: Vec::new(),
+            eol: DEFAULT_EOL,
+            final_newline: true,
+        }
+    }
+}
+
+/// Line ending for new files: the game is Windows-only.
+const DEFAULT_EOL: &str = "\r\n";
 
 impl ConfigFile {
     pub fn parse(text: &str) -> Self {
+        if text.is_empty() {
+            return Self::default();
+        }
+        let eol = if text.contains("\r\n") {
+            "\r\n"
+        } else if text.contains('\n') {
+            "\n"
+        } else {
+            DEFAULT_EOL
+        };
         let lines = text.lines().map(parse_line).collect();
-        Self { lines }
+        Self {
+            lines,
+            eol,
+            final_newline: text.ends_with('\n'),
+        }
     }
 
     /// Reads a config file; a missing file is treated as empty.
@@ -48,7 +84,9 @@ impl ConfigFile {
 
     pub fn get(&self, key: &str) -> Option<&str> {
         self.lines.iter().rev().find_map(|l| match l {
-            Line::Entry { key: k, value } if k.eq_ignore_ascii_case(key) => Some(value.as_str()),
+            Line::Entry { key: k, value, .. } if k.eq_ignore_ascii_case(key) => {
+                Some(value.as_str())
+            }
             _ => None,
         })
     }
@@ -56,7 +94,10 @@ impl ConfigFile {
     /// Sets `key` to `value`, replacing the last existing entry or appending one.
     pub fn set(&mut self, key: &str, value: &str) {
         for line in self.lines.iter_mut().rev() {
-            if let Line::Entry { key: k, value: v } = line {
+            if let Line::Entry {
+                key: k, value: v, ..
+            } = line
+            {
                 if k.eq_ignore_ascii_case(key) {
                     *v = value.to_string();
                     return;
@@ -66,6 +107,7 @@ impl ConfigFile {
         self.lines.push(Line::Entry {
             key: key.to_string(),
             value: value.to_string(),
+            original: None,
         });
     }
 
@@ -78,10 +120,19 @@ impl ConfigFile {
 
 impl std::fmt::Display for ConfigFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for line in &self.lines {
+        let last = self.lines.len().saturating_sub(1);
+        for (i, line) in self.lines.iter().enumerate() {
             match line {
-                Line::Entry { key, value } => writeln!(f, "{key} \"{value}\"")?,
-                Line::Other(raw) => writeln!(f, "{raw}")?,
+                Line::Entry {
+                    original: Some((raw, was)),
+                    value,
+                    ..
+                } if value == was => f.write_str(raw)?,
+                Line::Other(raw) => f.write_str(raw)?,
+                Line::Entry { key, value, .. } => write!(f, "{key} \"{value}\"")?,
+            }
+            if i < last || self.final_newline {
+                f.write_str(self.eol)?;
             }
         }
         Ok(())
@@ -104,6 +155,7 @@ fn parse_line(raw: &str) -> Line {
     Line::Entry {
         key: key.to_string(),
         value: value.to_string(),
+        original: Some((raw.to_string(), value.to_string())),
     }
 }
 
@@ -138,6 +190,33 @@ mod tests {
         assert_eq!(cfg.get("new.key"), Some("1"));
         cfg.remove("new.key");
         assert_eq!(cfg.get("new.key"), None);
+    }
+
+    #[test]
+    fn untouched_files_round_trip_byte_for_byte() {
+        for text in [
+            SAMPLE,
+            "a \"1\"\r\nfps.limit 144\r\n\r\n// x\r\n",
+            "a  \"1\"\r\nb 2",
+            "",
+        ] {
+            assert_eq!(ConfigFile::parse(text).to_string(), text);
+        }
+    }
+
+    #[test]
+    fn crlf_is_kept_when_a_value_changes_and_undo_restores_exactly() {
+        let original = "grass.distance  100\r\nfps.limit 144\r\n";
+        let mut cfg = ConfigFile::parse(original);
+        cfg.set("grass.distance", "60");
+        cfg.set("new.key", "1");
+        assert_eq!(
+            cfg.to_string(),
+            "grass.distance \"60\"\r\nfps.limit 144\r\nnew.key \"1\"\r\n"
+        );
+        cfg.set("grass.distance", "100");
+        cfg.remove("new.key");
+        assert_eq!(cfg.to_string(), original);
     }
 
     #[test]
