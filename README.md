@@ -58,4 +58,4 @@ Neutral near-black with hairline borders, Inter for interface text and JetBrains
 
 ## Licence
 
-Not chosen yet.
+[GPL-3.0](LICENSE). Copyright (C) 2026 Oleh.
