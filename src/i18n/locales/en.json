@@ -1,0 +1,263 @@
+{
+  "app": {
+    "name": "RustOptima",
+    "plan": "Free plan · 1 PC"
+  },
+  "common": {
+    "sampleData": "sample data",
+    "fps": "fps",
+    "pro": "PRO",
+    "off": "OFF",
+    "undo": "Undo",
+    "undone": "Undone",
+    "comingSoon": "Coming soon",
+    "comingSoonBody": "This section is planned for {{phase}}. See the product plan for what it will do."
+  },
+  "nav": {
+    "main": "Main",
+    "quickActions": "Quick actions",
+    "overview": "Overview",
+    "benchmark": "Benchmark",
+    "optimize": "Auto-optimize",
+    "tune": "Tune",
+    "tweaks": "Tweaks",
+    "graphics": "Graphics",
+    "system": "System",
+    "launch": "Launch options",
+    "tools": "Tools",
+    "binds": "Binds",
+    "server": "Local server",
+    "labs": "Labs",
+    "history": "History & undo",
+    "gettingStarted": "Getting started",
+    "stepsDone": "{{done}} of {{total}}",
+    "freePlan": "Free plan",
+    "freePlanNote": "Auto-optimize is Pro",
+    "upgrade": "Upgrade"
+  },
+  "header": {
+    "language": "Language",
+    "notifications": "Notifications",
+    "gameClosed": "Rust closed · ready",
+    "gameRunning": "Rust running",
+    "gameNotFound": "Rust not found",
+    "checking": "Checking…"
+  },
+  "overview": {
+    "greeting": "Good evening",
+    "subtitle": "Your PC is ready. 3 suggestions are waiting, and the last benchmark ran 2 hours ago.",
+    "range": "Range",
+    "lastRun": "Last run",
+    "days30": "30 days",
+    "sinceInstall": "Since install",
+    "avgFps": "Average FPS",
+    "low1": "1% low",
+    "health": "System health",
+    "activeChanges": "Active changes",
+    "undoable": "undoable",
+    "allSnapshotted": "all snapshotted",
+    "vsInstall": "▲ {{n}} vs install",
+    "xmpOff": "XMP off",
+    "fpsOverTime": "FPS over time",
+    "fpsOverTimeNote": "Every benchmark on this PC",
+    "average": "Average",
+    "stutters": "Stutters",
+    "doNext": "Do next",
+    "doNextNote": "Ranked by expected gain on your PC",
+    "items": "{{count}} items",
+    "todoXmp": "Turn on XMP in BIOS",
+    "todoTweaks": "Review 3 recommended tweaks",
+    "todoOptimize": "Run Auto-optimize, 15 min",
+    "todoOverlays": "Close 3 overlay apps",
+    "guide": "GUIDE",
+    "high": "HIGH",
+    "done": "DONE",
+    "recentChanges": "Recent changes",
+    "viewHistory": "View history →",
+    "noChanges": "No changes yet. Applied tweaks show up here with a one-click undo.",
+    "yourPc": "Your PC",
+    "cpu": "CPU",
+    "gpu": "GPU",
+    "memory": "Memory",
+    "os": "Windows",
+    "unknown": "Not detected yet",
+    "cores": "{{n}} threads"
+  },
+  "tweaks": {
+    "title": "Tweaks",
+    "subtitle": "Each tweak shows what it edits and how often it helped on PCs like yours.",
+    "all": "All",
+    "recommended": "Recommended",
+    "active": "Active",
+    "on": "On",
+    "tweak": "Tweak",
+    "edits": "Edits",
+    "helped": "Helped · median",
+    "noFpsEffect": "no FPS effect",
+    "varies": "varies",
+    "selected": "Selected",
+    "change": "Change",
+    "notSet": "not set",
+    "measured": "Measured on 4,210 PCs",
+    "measuredBody": "Raised 1% lows on 78% of PCs, median +9 FPS. Biggest gains on 8 GB GPUs.",
+    "pending": "Changes pending: {{count}} · snapshot first",
+    "apply": "Apply",
+    "applyTest": "Apply and test",
+    "applied": "Applied. A snapshot was saved, so you can undo it any time.",
+    "source": {
+      "gameConfig": "GAME CONFIG",
+      "launchOption": "LAUNCH OPTION",
+      "windows": "WINDOWS",
+      "inGame": "IN-GAME"
+    },
+    "target": {
+      "configValue": "client config · 1 value",
+      "launchOption": "Steam launch options",
+      "windows": "Windows setting · via helper"
+    },
+    "items": {
+      "grass-distance": {
+        "name": "Lower grass draw distance",
+        "desc": "Fewer grass blades far away. Hard to notice in fights."
+      },
+      "gc-buffer": {
+        "name": "Larger garbage-collection buffer",
+        "desc": "Fewer memory clean-up hitches."
+      },
+      "power-plan": {
+        "name": "High-performance power plan",
+        "desc": "Stops the CPU from parking cores mid-fight."
+      },
+      "cache-cores": {
+        "name": "Pin Rust to the V-Cache cores",
+        "desc": "Only for CPUs with extra cache on some cores. Test it with a benchmark."
+      },
+      "motion-blur": {
+        "name": "Turn off motion blur",
+        "desc": "Sharper image when turning, slightly higher FPS."
+      },
+      "server-hitmarker": {
+        "name": "Server hit marker",
+        "desc": "Confirms hits from the server, not the client."
+      },
+      "fullscreen-opt": {
+        "name": "Disable fullscreen optimizations",
+        "desc": "Can lower input lag on some GPUs."
+      },
+      "game-mode": {
+        "name": "Windows Game Mode",
+        "desc": "Gives the game priority over background apps."
+      }
+    },
+    "filter": {
+      "gameConfig": "Game config",
+      "launchOption": "Launch options",
+      "windows": "Windows"
+    }
+  },
+  "benchmark": {
+    "title": "Benchmark report",
+    "subtitle": "Quick run · 4 scenes · 15 min · today 14:12",
+    "compare": "Compare",
+    "optimizeFrom": "Optimize from this",
+    "low01": "0.1% low",
+    "stutters": "Stutters over 50 ms",
+    "inScene": "{{n}} in Monument",
+    "vsLast": "{{arrow}} {{n}} vs last",
+    "frameTime": "Frame time",
+    "frameTimeNote": "Lower and flatter is smoother · dashed line is your 165 Hz display",
+    "allScenes": "All scenes",
+    "cpuLimits": "CPU limits FPS in {{n}}% of frames",
+    "cpuBound": "CPU-bound {{n}}%",
+    "gpuBound": "GPU-bound {{n}}%",
+    "boundTip": "Lower view distance and turn on XMP; higher graphics cost you little.",
+    "byScene": "By scene",
+    "scene": "Scene",
+    "avg": "Avg",
+    "stut": "Stut.",
+    "scenes": {
+      "compound": "Compound",
+      "monument": "Monument",
+      "field": "Open field",
+      "coast": "Coastline"
+    }
+  },
+  "optimize": {
+    "title": "Auto-optimize",
+    "subtitle": "Testing change 7 of 12 on the Compound route · don't touch mouse or keyboard",
+    "pause": "Pause",
+    "stopUndo": "Stop and undo all",
+    "of": "of a",
+    "timeBox": "time box",
+    "timeBoxNote": "Stops on time. Unfinished tests are skipped, never guessed.",
+    "logTitle": "Each change is measured, then kept or undone",
+    "live": "LIVE",
+    "change": "Change",
+    "result": "Result",
+    "baseline": "Baseline, 2 runs (noise ±2 FPS)",
+    "kept": "Kept",
+    "undone": "Undone",
+    "noise": "Within noise",
+    "measuredStatus": "Measured",
+    "running": "Run 1 of 2",
+    "soFar": "So far",
+    "summary": "3 kept · 1 undone · 1 within noise · 5 left",
+    "safetyNet": "Safety net",
+    "safetyNetBody": "If the final result is below your baseline, every change from this run is undone automatically.",
+    "presetCompetitive": "Competitive graphics preset",
+    "proOnly": "Auto-optimize is part of Pro. This screen shows how a run looks.",
+    "hags": "Hardware GPU scheduling off"
+  },
+  "history": {
+    "title": "History & undo",
+    "subtitle": "Every change is snapshotted before it is written. Undo one, or everything at once.",
+    "undoAll": "Undo everything",
+    "when": "When",
+    "target": "Where",
+    "before": "Before",
+    "after": "After",
+    "empty": "Nothing changed yet."
+  },
+  "labs": {
+    "title": "Labs",
+    "subtitle": "Experimental tools. They are built in, switched off, and stay off until you turn them on.",
+    "warningTitle": "Ban risk",
+    "warningBody": "These tools automate input inside the game. Easy Anti-Cheat may treat that as cheating. Use them at your own risk, never on an account you care about.",
+    "tattoo": "Tattoo painter",
+    "tattooBody": "Draws an image on signs and tattoos for you.",
+    "drops": "Stream drops collector",
+    "dropsBody": "Watches eligible streams to collect Twitch drops.",
+    "confirm": "I understand the ban risk, turn it on",
+    "cancel": "Keep it off"
+  },
+  "upgrade": {
+    "title": "Upgrade to RustOptima Pro",
+    "subtitle": "Everything in Free stays free, including undo and history.",
+    "close": "Close",
+    "free": "Free",
+    "pro": "Pro",
+    "perMonth": "per month",
+    "price": "[PRICE]",
+    "freeFeatures": [
+      "PC scan and health checks",
+      "All tweaks, graphics, Windows",
+      "Snapshots and one-click undo",
+      "Quick benchmark, 1 scene",
+      "Last 3 reports"
+    ],
+    "proFeatures": [
+      "Auto-optimize with live log",
+      "Full benchmark: 4 scenes, settings cost",
+      "Compare PCs and upgrade forecast",
+      "Full history, cloud sync of presets",
+      "Labs tools, off by default"
+    ],
+    "terms": "Cancel any time · [TRIAL TERMS]",
+    "notNow": "Not now",
+    "getPro": "Get Pro"
+  },
+  "errors": {
+    "generic": "Something went wrong: {{message}}",
+    "browserPreview": "Running in a browser preview. Changes are simulated; run the desktop app to write real files."
+  }
+}

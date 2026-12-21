@@ -1,0 +1,20 @@
+[package]
+name = "rustoptima"
+description = "RustOptima desktop app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "rustoptima_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+optima-core = { path = "../crates/optima-core" }
+tauri = { version = "2.13", features = [] }
+serde.workspace = true
+serde_json.workspace = true

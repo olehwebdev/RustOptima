@@ -1,0 +1,16 @@
+[package]
+name = "optima-core"
+description = "Core logic for RustOptima: tweak catalog, snapshots and undo, game config files, benchmark stats."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sysinfo.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

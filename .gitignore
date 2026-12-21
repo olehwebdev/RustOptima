@@ -5,3 +5,4 @@ target/
 .DS_Store
 .vite/
 src-tauri/gen/schemas/
+*.tsbuildinfo

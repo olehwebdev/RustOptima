@@ -1,0 +1,61 @@
+# RustOptima
+
+> Working title.
+
+A Windows desktop app that makes the game Rust run faster and smoother, and proves it with measured before-and-after FPS.
+
+**Measured, reversible, transparent.** Every change shows what it touches, is snapshotted before it is written and can be undone in one click. Every "optimization" claim comes from a benchmark on the player's own PC. Nothing ever reads or writes the game's memory or injects into it.
+
+## Status
+
+Early scaffold. What works today:
+
+- Desktop shell (Tauri 2) with the Overview, Tweaks, Benchmark, Auto-optimize, History and Labs screens, in English, Russian and Ukrainian.
+- Rust core (`crates/optima-core`): tweak catalog, game config file reader and writer, snapshot history with undo and undo-all, Steam library and install detection, "is the game running" check, benchmark statistics (average, 1% and 0.1% lows, stutters), settings with Labs tools off by default.
+- Applying and undoing **game config** tweaks writes the real `cfg/client.cfg`, with a read-back check and automatic restore on failure.
+
+Not yet built: the elevated Windows helper (power plan, Game Mode and other Windows tweaks), Steam launch options writer, PresentMon frame capture, sensors, accounts and billing. Benchmark and Auto-optimize screens show sample data, and say so.
+
+The starter tweak catalog's config keys must be verified against the current game build before release; the real catalog will ship remotely and be versioned per game update.
+
+## Stack
+
+| Layer | Choice |
+| --- | --- |
+| Desktop shell | [Tauri 2](https://v2.tauri.app/) |
+| UI | React, TypeScript, Vite, Tailwind CSS 4 |
+| UI state and data | TanStack Query, Zustand |
+| Languages | i18next with one JSON catalog per language (`src/i18n/locales`) |
+| Core | Rust (`crates/optima-core`), `sysinfo` |
+
+## Layout
+
+```
+crates/optima-core   Core logic, no UI or Tauri dependency, unit-tested
+src-tauri            Tauri app: commands the UI calls, app state
+src                  React UI
+  components         Layout, UI primitives, charts
+  pages              One file per screen
+  i18n/locales       en.json, ru.json, uk.json
+  lib/api.ts         Typed command wrappers, with a browser mock
+```
+
+## Develop
+
+Requirements: Node 22 with pnpm, stable Rust, and on Windows the WebView2 runtime (preinstalled on Windows 10 and 11). See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```sh
+pnpm install
+pnpm tauri dev        # desktop app with hot reload
+pnpm dev              # UI only, in a browser, with mocked commands
+cargo test -p optima-core
+pnpm tauri build      # installer in target/release/bundle
+```
+
+## Design
+
+Neutral near-black with hairline borders, Inter for interface text and JetBrains Mono for numbers. Lime is the only brand accent, blue is reserved for chart data, and primary actions are white buttons. Tokens live in `src/index.css`.
+
+## Licence
+
+Not chosen yet.
