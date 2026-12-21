@@ -16,9 +16,20 @@ export function History() {
   const notify = useApp((s) => s.notify);
   const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
   const onError = (e: unknown) => notify(t("errors.generic", { message: String(e) }), "error");
-  const onSettled = () => qc.invalidateQueries({ queryKey: ["history"] });
+  const onSettled = () => {
+    void qc.invalidateQueries({ queryKey: ["history"] });
+    void qc.invalidateQueries({ queryKey: ["graphicsValues"] });
+  };
   const undo = useMutation({ mutationFn: api.undoChange, onError, onSettled });
-  const undoAll = useMutation({ mutationFn: api.undoAll, onError, onSettled });
+  const undoAll = useMutation({
+    mutationFn: api.undoAll,
+    onSuccess: ({ undone, failed }) =>
+      failed.length === 0
+        ? notify(t("history.allUndone"))
+        : notify(t("history.someFailed", { undone: undone.length, failed: failed.length, message: failed[0].error }), "error"),
+    onError,
+    onSettled,
+  });
   const rows = history.data ?? [];
   const anyActive = rows.some((c) => c.status === "active");
 

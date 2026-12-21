@@ -18,7 +18,9 @@ import {
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useBenchmarks } from "@/lib/benchmarks";
 import { cn } from "@/lib/cn";
+import { useScan } from "@/lib/scan";
 import { useApp, type Page } from "@/store/app";
 import { Chip, ProBadge } from "@/components/ui/Chip";
 import { Logo } from "./Logo";
@@ -55,8 +57,14 @@ export function Sidebar() {
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const labsOn = !!settings.data && (settings.data.labs.tattooPainter || settings.data.labs.streamDrops);
 
-  const stepsDone = 2;
-  const stepsTotal = 5;
+  const scan = useScan();
+  const benchmarks = useBenchmarks();
+  const history = useQuery({ queryKey: ["history"], queryFn: api.listHistory });
+  const optimized = useQuery({ queryKey: ["optimizeReports"], queryFn: api.listOptimizeReports });
+  // Getting started: scan the PC, benchmark it, make a change, auto-optimize.
+  const steps = [!!scan.data, !!benchmarks.data?.length, !!history.data?.length, !!optimized.data?.length];
+  const stepsDone = steps.filter(Boolean).length;
+  const stepsTotal = steps.length;
   const ring = 2 * Math.PI * 8;
 
   return (
