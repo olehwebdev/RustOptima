@@ -65,7 +65,7 @@ pub async fn scan_pc(state: State<'_, AppState>) -> Result<ScanReport> {
 const MAX_CAPTURE_S: u32 = 300;
 
 /// PresentMon ships next to the app's own executable as a Tauri sidecar.
-fn presentmon_path() -> Result<std::path::PathBuf> {
+pub fn presentmon_path() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or(Error::Invalid("no app folder".into()))?;
     Ok(dir.join(if cfg!(windows) {
@@ -227,4 +227,44 @@ pub fn apply_graphics(
         .lock()
         .unwrap()
         .apply_values(&batch, &targets, running)
+}
+
+/// Starts an auto-optimize run; the screen polls `optimize_status`.
+#[tauri::command]
+pub fn optimize_start(
+    app: tauri::AppHandle,
+    mode: optima_core::optimize::Mode,
+    display_hz: Option<u32>,
+) -> Result<()> {
+    crate::optimizer::Optimizer::start(app, mode, display_hz)
+}
+
+#[tauri::command]
+pub fn optimize_status(state: State<'_, AppState>) -> crate::optimizer::Status {
+    state.optimizer.status.lock().unwrap().clone()
+}
+
+/// Asks the run to stop; it rolls back what it has not kept.
+#[tauri::command]
+pub fn optimize_stop(state: State<'_, AppState>) {
+    state
+        .optimizer
+        .stop
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Same as the hotkey: the player is in position.
+#[tauri::command]
+pub fn optimize_ready(state: State<'_, AppState>) {
+    state
+        .optimizer
+        .ready
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn list_optimize_reports(
+    state: State<'_, AppState>,
+) -> Result<Vec<optima_core::optimize::Summary>> {
+    crate::optimizer::list_reports(&state.data_dir)
 }

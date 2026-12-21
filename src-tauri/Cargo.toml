@@ -19,3 +19,6 @@ optima-core = { path = "../crates/optima-core" }
 tauri = { version = "2.13", features = [] }
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-global-shortcut = "2"

@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
+#[cfg(not(windows))]
+use crate::Error;
+use crate::Result;
+
 /// Process name of the Rust game client on Windows.
 pub const CLIENT_PROCESS: &str = "RustClient.exe";
 
@@ -69,6 +73,90 @@ pub fn qpc_ms() -> Option<f64> {
     {
         None
     }
+}
+
+/// Asks the game to close the way its window's close button does, so it
+/// exits normally and saves its config. Returns false when no game window
+/// was found. Does not wait.
+pub fn request_close() -> Result<bool> {
+    #[cfg(windows)]
+    {
+        use windows_sys::core::BOOL;
+        use windows_sys::Win32::Foundation::{HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+        };
+        let pids = game_pids();
+        if pids.is_empty() {
+            return Ok(false);
+        }
+        struct Search {
+            pids: Vec<u32>,
+            found: Vec<HWND>,
+        }
+        unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
+            // SAFETY: `data` is the `Search` passed to EnumWindows below,
+            // alive for the whole call.
+            let search = unsafe { &mut *(data as *mut Search) };
+            let mut pid = 0u32;
+            // SAFETY: valid window handle from EnumWindows, valid out pointer.
+            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            // SAFETY: valid window handle.
+            if search.pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) } != 0 {
+                search.found.push(hwnd);
+            }
+            1
+        }
+        let mut search = Search {
+            pids,
+            found: Vec::new(),
+        };
+        // SAFETY: the callback only touches `search` through the pointer.
+        unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
+        for hwnd in &search.found {
+            // SAFETY: valid window handle; WM_CLOSE takes no parameters.
+            unsafe { PostMessageW(*hwnd, WM_CLOSE, 0, 0) };
+        }
+        Ok(!search.found.is_empty())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::Invalid("closing the game needs Windows".into()))
+    }
+}
+
+/// Starts the game through Steam, as the Play button does. Does not wait.
+pub fn launch() -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let url = format!("steam://rungameid/{STEAM_APP_ID}");
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::Invalid("starting the game needs Windows".into()))
+    }
+}
+
+#[cfg(windows)]
+fn game_pids() -> Vec<u32> {
+    let Ok(mut sys) = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+    ) else {
+        return Vec::new();
+    };
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    sys.processes()
+        .values()
+        .filter(|p| p.name().eq_ignore_ascii_case(CLIENT_PROCESS))
+        .map(|p| p.pid().as_u32())
+        .collect()
 }
 
 /// Steam rewrites its user config on exit, so launch options are only

@@ -118,6 +118,56 @@ export interface Settings {
   steamRoot: string | null;
 }
 
+// Auto-optimize. Mirrors crates/optima-core/src/optimize.rs.
+export type OptimizeMode = "quick" | "deep";
+export type CandidateKind = { kind: "tweak"; id: string } | { kind: "graphics"; id: string; value: string };
+export interface Candidate {
+  kind: CandidateKind;
+  live: boolean;
+}
+export interface Sample {
+  avgFps: number;
+  low1Fps: number;
+}
+export interface Noise {
+  avgPct: number;
+  lowPct: number;
+}
+export type Verdict = "kept" | "withinNoise" | "worse" | "alreadySet" | "failed";
+export interface Step {
+  candidate: Candidate;
+  verdict: Verdict;
+  before: Sample | null;
+  after: Sample | null;
+  changeIds: number[];
+  error: string | null;
+}
+export type Outcome = "completed" | "timeUp" | "stopped" | "hardStop" | "failed";
+export type Prompt = "getInPosition" | "backInPosition" | "recording" | "closing" | "closeGame" | "launching" | "working";
+export interface OptimizeSummary {
+  id: string;
+  mode: OptimizeMode;
+  startedAt: number;
+  endedAt: number;
+  outcome: Outcome;
+  baseline: Sample | null;
+  noise: Noise | null;
+  result: Sample | null;
+  steps: Step[];
+  error: string | null;
+}
+export interface OptimizeStatus {
+  running: boolean;
+  mode: OptimizeMode | null;
+  prompt: Prompt | null;
+  candidate: Candidate | null;
+  candidates: number;
+  startedAt: number;
+  deadline: number;
+  summary: OptimizeSummary | null;
+  error: string | null;
+}
+
 export const inDesktopApp = isTauri();
 
 export const api = {
@@ -138,6 +188,11 @@ export const api = {
   applyGraphics: (values: Record<string, string>) => call<Change[]>("apply_graphics", { values }),
   getSettings: () => call<Settings>("get_settings"),
   saveSettings: (settings: Settings) => call<Settings>("save_settings", { settings }),
+  optimizeStart: (mode: OptimizeMode, displayHz?: number) => call<void>("optimize_start", { mode, displayHz: displayHz ?? null }),
+  optimizeStatus: () => call<OptimizeStatus>("optimize_status"),
+  optimizeStop: () => call<void>("optimize_stop"),
+  optimizeReady: () => call<void>("optimize_ready"),
+  listOptimizeReports: () => call<OptimizeSummary[]>("list_optimize_reports"),
 };
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -391,6 +446,18 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
     }
     case "list_history":
       return [...mockHistory].reverse();
+    case "optimize_start":
+      return mockOptimizer.start(args.mode as OptimizeMode);
+    case "optimize_status":
+      return mockOptimizer.status();
+    case "optimize_stop":
+      mockOptimizer.stopRequested = true;
+      return null;
+    case "optimize_ready":
+      mockOptimizer.ready = true;
+      return null;
+    case "list_optimize_reports":
+      return mockOptimizer.reports;
     case "get_settings":
       return mockSettings;
     case "save_settings":
@@ -400,3 +467,95 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
       throw `unknown command ${cmd}`;
   }
 }
+
+// A scripted auto-optimize run for the browser preview: each phase lasts
+// about a second and a half, and the "in position" prompts wait for Ready.
+const MOCK_CANDIDATES: [Candidate, Sample | null][] = [
+  [{ kind: { kind: "tweak", id: "power-plan" }, live: true }, { avgFps: 120.1, low1Fps: 72.4 }],
+  [{ kind: { kind: "tweak", id: "game-mode" }, live: true }, null],
+  [{ kind: { kind: "graphics", id: "tree-quality", value: "100" }, live: false }, { avgFps: 129.6, low1Fps: 80.9 }],
+  [{ kind: { kind: "graphics", id: "shadow-quality", value: "1" }, live: false }, { avgFps: 137.2, low1Fps: 86.3 }],
+  [{ kind: { kind: "graphics", id: "lod-bias", value: "1" }, live: false }, { avgFps: 135.8, low1Fps: 79.1 }],
+  [{ kind: { kind: "graphics", id: "grass-quality", value: "0" }, live: false }, { avgFps: 141.0, low1Fps: 88.0 }],
+  [{ kind: { kind: "tweak", id: "motion-blur" }, live: false }, { avgFps: 141.5, low1Fps: 88.4 }],
+];
+
+const mockOptimizer = {
+  ready: false,
+  stopRequested: false,
+  reports: [] as OptimizeSummary[],
+  current: null as OptimizeStatus | null,
+  queue: [] as (() => boolean)[],
+  lastTick: 0,
+
+  start(mode: OptimizeMode) {
+    if (this.current?.running) throw "an auto-optimize run is already going";
+    const now = Math.floor(Date.now() / 1000);
+    const budget = mode === "quick" ? 900 : 2700;
+    const summary: OptimizeSummary = { id: String(now), mode, startedAt: now, endedAt: now, outcome: "completed", baseline: null, noise: null, result: null, steps: [], error: null };
+    const st: OptimizeStatus = { running: true, mode, prompt: "getInPosition", candidate: null, candidates: MOCK_CANDIDATES.length, startedAt: now, deadline: now + budget, summary, error: null };
+    this.current = st;
+    this.ready = false;
+    this.stopRequested = false;
+    this.lastTick = Date.now();
+    const waitReady = () => this.ready;
+    const set = (prompt: Prompt, candidate: Candidate | null = null) => () => ((st.prompt = prompt), (st.candidate = candidate), true);
+    const q: (() => boolean)[] = [
+      waitReady,
+      set("recording"),
+      () => {
+        summary.baseline = { avgFps: 118.4, low1Fps: 71.2 };
+        summary.noise = { avgPct: 2.0, lowPct: 3.4 };
+        return true;
+      },
+    ];
+    let reference = { avgFps: 118.4, low1Fps: 71.2 };
+    for (const [c, after] of MOCK_CANDIDATES) {
+      if (!after) {
+        q.push(() => (summary.steps.push({ candidate: c, verdict: "alreadySet", before: null, after: null, changeIds: [], error: null }), true));
+        continue;
+      }
+      if (!c.live) q.push(set("closing", c), set("working", c), set("launching", c), () => ((this.ready = false), (st.prompt = "backInPosition"), true), waitReady);
+      else q.push(set("working", c));
+      q.push(set("recording", c), () => {
+        const avg = (after.avgFps - reference.avgFps) / reference.avgFps;
+        const low = (after.low1Fps - reference.low1Fps) / reference.low1Fps;
+        const verdict: Verdict = avg < -0.02 || low < -0.034 ? "worse" : avg > 0.02 || low > 0.034 ? "kept" : "withinNoise";
+        summary.steps.push({ candidate: c, verdict, before: reference, after, changeIds: [], error: null });
+        if (verdict === "kept") reference = after;
+        return true;
+      });
+    }
+    q.push(set("recording"), () => {
+      summary.result = { avgFps: 140.6, low1Fps: 87.5 };
+      return this.finish("completed");
+    });
+    this.queue = q;
+    return null;
+  },
+
+  finish(outcome: Outcome) {
+    const st = this.current!;
+    st.running = false;
+    st.prompt = null;
+    st.candidate = null;
+    st.summary!.outcome = outcome;
+    st.summary!.endedAt = Math.floor(Date.now() / 1000);
+    if (!st.summary!.result) st.summary!.result = st.summary!.steps.filter((s) => s.verdict === "kept").at(-1)?.after ?? st.summary!.baseline;
+    this.reports.unshift(structuredClone(st.summary!));
+    this.queue = [];
+    return true;
+  },
+
+  status(): OptimizeStatus {
+    const st = this.current;
+    if (!st) return { running: false, mode: null, prompt: null, candidate: null, candidates: 0, startedAt: 0, deadline: 0, summary: null, error: null };
+    if (st.running && this.stopRequested) this.finish("stopped");
+    while (st.running && this.queue.length && Date.now() - this.lastTick > 1500) {
+      if (!this.queue[0]()) break;
+      this.queue.shift();
+      this.lastTick = Date.now();
+    }
+    return structuredClone(st);
+  },
+};

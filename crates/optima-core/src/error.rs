@@ -28,6 +28,8 @@ pub enum Error {
         expected: String,
         found: Option<String>,
     },
+    #[error("stopped")]
+    Cancelled,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

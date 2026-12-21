@@ -23,7 +23,9 @@ Early scaffold. What works today:
 
 - **Graphics** (Graphics screen): Rust's own graphics settings from `cfg/client.cfg`, with Competitive, Balanced and Visual presets and an explanation and FPS cost for each. Only settings present in the player's file are shown. Changes are applied together, refused while the game runs (Rust rewrites the file on exit), snapshotted, and undone from History; if one write fails, the rest of that batch is rolled back.
 
-Not yet built: temperatures (sensor sidecar), the elevated helper for admin-only settings and CPU affinity, accounts and billing. Auto-optimize shows sample data, and says so.
+- **Auto-optimize** (Auto-optimize screen): an A/B loop that keeps a change only when it measurably helps on this PC. Two baseline recordings give the reference and the run-to-run noise band (at least 2% for average FPS, 3% for the 1% low). Then each candidate (power plan and Game Mode live; the costliest graphics settings and a few config tweaks with a restart) is applied, recorded and kept only if average FPS or the 1% low rises beyond the noise without the other falling beyond it; anything else is undone. Config changes need Rust closed, so the app closes Rust, writes the change, starts it again through Steam and waits for the player to rejoin and press Ctrl+Shift+B (or the button on screen). Runs are time-boxed (Quick: 30 s recordings in 15 min; Deep: 60 s in 45 min), stop on request, and end with a final check: if the result is worse than the baseline, every change of the run is undone. One PresentMon session covers the whole run, so there is one admin prompt. Reports are saved locally.
+
+Not yet built: temperatures (sensor sidecar), the elevated helper for admin-only settings and CPU affinity, accounts and billing.
 
 The starter tweak catalog's config keys must be verified against the current game build before release; the real catalog will ship remotely and be versioned per game update.
 

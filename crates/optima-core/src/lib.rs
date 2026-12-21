@@ -15,6 +15,7 @@ pub mod graphics;
 pub mod health;
 pub mod history;
 pub mod launch_options;
+pub mod optimize;
 pub mod scan;
 pub mod settings;
 pub mod system;
