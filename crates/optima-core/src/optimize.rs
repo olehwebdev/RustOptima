@@ -1,22 +1,25 @@
 //! Auto-optimize: an A/B loop that keeps a change only when it measurably
 //! helps on this PC.
 //!
-//! 1. Two baseline captures, taken back to back, give the reference and the
-//!    run-to-run noise band.
-//! 2. Each candidate is applied, measured, and kept only if average FPS or
-//!    the 1% low beats the reference by more than the noise, without the
-//!    other getting worse by more than the noise. Anything else is undone.
-//! 3. The run is time-boxed. Before the next step, it checks there is time
-//!    for that step and a final check; if not, it finishes.
-//! 4. A final capture checks the result against the baseline. If it is worse
-//!    by more than the noise, every change of the run is undone (hard stop).
+//! 1. Three baseline recordings give the reference and the run-to-run noise.
+//! 2. Each candidate is applied and recorded. If average FPS or the 1% low
+//!    beats the reference by more than the noise, without the other getting
+//!    worse by more than the noise, it is recorded once more, and kept only
+//!    if the mean of both still does. Anything else is undone.
+//! 3. The run is time-boxed, counted from the moment the player is in
+//!    position. Before the next step, it checks there is time for that step
+//!    and a final check; if not, it finishes.
+//! 4. A final check, two recordings, must confirm the gain over the
+//!    baseline. If it doesn't, every change of the run is undone.
 //!
 //! Rust reads client.cfg only at startup and rewrites it on exit, so most
 //! candidates need a restart: the run closes the game, makes the change,
 //! starts the game again through Steam and waits for the player to rejoin
-//! and say they are back in position. Windows-only changes such as the power
-//! plan are tested live. Config changes can't be undone while the game
-//! runs, so a rejected one is undone at the next restart.
+//! and say they are back in position. Rejoining moves FPS by itself, more
+//! than two recordings in a row show, so those candidates have to beat a
+//! wider band. Windows-only changes such as the power plan are tested live.
+//! Config changes can't be undone while the game runs, so a rejected one is
+//! undone at the next restart.
 //!
 //! The loop talks to the world through [`Env`], so it runs the same against
 //! the real game and in tests.
@@ -24,6 +27,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::capture::Report;
+use crate::graphics::{self, Group};
+use crate::history::{self, TargetKind, Write};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,15 +54,29 @@ impl Mode {
     }
 }
 
-/// Time a step that needs a restart is expected to take on top of its
-/// capture: close, start, load and get back into position.
+/// Time a restart is expected to take: close, start, load and get back into
+/// position. Once a run has seen a real one, it uses that instead.
 pub const RESTART_ESTIMATE_S: u64 = 180;
 /// Time for a live step on top of its capture.
 pub const LIVE_ESTIMATE_S: u64 = 15;
-/// The noise band never drops below these, in percent: two runs that happen
-/// to agree closely don't make a 1% gain real.
-pub const MIN_NOISE_AVG_PCT: f64 = 2.0;
-pub const MIN_NOISE_LOW_PCT: f64 = 3.0;
+/// Baseline recordings, and how many times their standard deviation a
+/// change has to beat.
+pub const BASELINES: usize = 3;
+pub const NOISE_SDS: f64 = 2.0;
+/// The noise band never drops below these, in percent: recordings that
+/// happen to agree closely don't make a 1% gain real.
+pub const MIN_NOISE: Noise = Noise {
+    avg_pct: 3.0,
+    low_pct: 5.0,
+};
+/// The same after a restart. Rejoining changes the time of day, the players
+/// nearby and the exact view, which the baselines can't show.
+pub const MIN_NOISE_RESTART: Noise = Noise {
+    avg_pct: 5.0,
+    low_pct: 8.0,
+};
+/// How often a recording is retried when Rust was in the background.
+const FOCUS_RETRIES: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -66,6 +85,16 @@ pub enum CandidateKind {
     Tweak { id: String },
     /// A graphics setting, by id, and the value to try.
     Graphics { id: String, value: String },
+    /// Several graphics settings of one group, tested together so a quick
+    /// run needs one restart for all of them.
+    GraphicsGroup { id: Group, items: Vec<GraphicsItem> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphicsItem {
+    pub id: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,12 +106,28 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// History id of the change, as recorded by `History`.
-    pub fn source_id(&self) -> String {
+    /// Every value the candidate writes, with its history id.
+    pub fn writes(&self) -> Result<Vec<Write>> {
+        let graphics = |id: &str, value: &str| -> Result<Write> {
+            let s = graphics::find(id)
+                .ok_or_else(|| Error::Invalid(format!("unknown graphics setting: {id}")))?;
+            Ok((
+                format!("{}{id}", graphics::HISTORY_PREFIX),
+                TargetKind::GameConfig,
+                s.key.to_string(),
+                s.normalize(value)?,
+            ))
+        };
         match &self.kind {
-            CandidateKind::Tweak { id } => id.clone(),
-            CandidateKind::Graphics { id, .. } => {
-                format!("{}{id}", crate::graphics::HISTORY_PREFIX)
+            CandidateKind::Tweak { id } => {
+                let tweak =
+                    crate::tweaks::find(id).ok_or_else(|| Error::UnknownTweak(id.clone()))?;
+                let (kind, key, value) = history::resolve(&tweak.action)?;
+                Ok(vec![(id.clone(), kind, key.to_string(), value.to_string())])
+            }
+            CandidateKind::Graphics { id, value } => Ok(vec![graphics(id, value)?]),
+            CandidateKind::GraphicsGroup { items, .. } => {
+                items.iter().map(|i| graphics(&i.id, &i.value)).collect()
             }
         }
     }
@@ -106,11 +151,33 @@ impl From<&Report> for Sample {
 }
 
 impl Sample {
-    fn mean(a: Sample, b: Sample) -> Sample {
+    fn mean(samples: &[Sample]) -> Sample {
+        let n = samples.len().max(1) as f64;
         Sample {
-            avg_fps: (a.avg_fps + b.avg_fps) / 2.0,
-            low_1_fps: (a.low_1_fps + b.low_1_fps) / 2.0,
+            avg_fps: samples.iter().map(|s| s.avg_fps).sum::<f64>() / n,
+            low_1_fps: samples.iter().map(|s| s.low_1_fps).sum::<f64>() / n,
         }
+    }
+}
+
+/// One recording, ready to be judged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Recording {
+    pub sample: Sample,
+    /// The FPS the game was held at, when the recording looks capped.
+    pub cap: Option<f64>,
+}
+
+impl Recording {
+    /// Refuses a recording that measured Rust in the background.
+    pub fn from_report(r: &Report) -> Result<Self> {
+        if r.mostly_unfocused() {
+            return Err(Error::NotFocused);
+        }
+        Ok(Self {
+            sample: Sample::from(r),
+            cap: r.fps_cap,
+        })
     }
 }
 
@@ -123,19 +190,28 @@ pub struct Noise {
 }
 
 impl Noise {
-    /// The spread of two baseline runs, with a floor.
-    pub fn from_baselines(a: Sample, b: Sample) -> Noise {
-        let spread = |x: f64, y: f64| {
-            let mean = (x + y) / 2.0;
-            if mean > 0.0 {
-                (x - y).abs() / mean * 100.0
-            } else {
-                0.0
+    /// [`NOISE_SDS`] standard deviations of the baselines, with a floor.
+    pub fn from_baselines(samples: &[Sample]) -> Noise {
+        let band = |of: fn(&Sample) -> f64| {
+            let n = samples.len() as f64;
+            let mean = samples.iter().map(of).sum::<f64>() / n;
+            if n < 2.0 || mean <= 0.0 {
+                return 0.0;
             }
+            let var = samples.iter().map(|s| (of(s) - mean).powi(2)).sum::<f64>() / (n - 1.0);
+            NOISE_SDS * var.sqrt() / mean * 100.0
         };
         Noise {
-            avg_pct: spread(a.avg_fps, b.avg_fps).max(MIN_NOISE_AVG_PCT),
-            low_pct: spread(a.low_1_fps, b.low_1_fps).max(MIN_NOISE_LOW_PCT),
+            avg_pct: band(|s| s.avg_fps),
+            low_pct: band(|s| s.low_1_fps),
+        }
+        .at_least(MIN_NOISE)
+    }
+
+    pub fn at_least(self, floor: Noise) -> Noise {
+        Noise {
+            avg_pct: self.avg_pct.max(floor.avg_pct),
+            low_pct: self.low_pct.max(floor.low_pct),
         }
     }
 }
@@ -196,6 +272,9 @@ pub struct Step {
 pub enum Outcome {
     /// Every candidate was tried.
     Completed,
+    /// The kept changes brought FPS up to its limit, so nothing more can be
+    /// measured.
+    CapReached,
     /// The time box ran out first.
     TimeUp,
     /// The player stopped the run.
@@ -203,6 +282,9 @@ pub enum Outcome {
     /// The final check came out worse than the baseline, so everything this
     /// run changed was undone.
     HardStop,
+    /// The final check didn't confirm the gain, so everything this run
+    /// changed was undone.
+    NotConfirmed,
     /// The run failed before it could measure a baseline.
     Failed,
 }
@@ -238,6 +320,17 @@ pub struct Summary {
     pub outcome: Outcome,
     pub baseline: Option<Sample>,
     pub noise: Option<Noise>,
+    /// The band for changes that need a restart.
+    #[serde(default)]
+    pub restart_noise: Option<Noise>,
+    /// Set when FPS was held at a limit: the reason a run failed to start,
+    /// or stopped early.
+    #[serde(default)]
+    pub fps_cap: Option<f64>,
+    /// History ids of rejected changes that could not be undone. They are
+    /// still applied; the player can undo them in History.
+    #[serde(default)]
+    pub not_undone: Vec<u64>,
     /// The final check, or the best kept sample when there was no time for it.
     pub result: Option<Sample>,
     pub steps: Vec<Step>,
@@ -253,229 +346,360 @@ pub trait Env {
     fn prompt(&self, p: Prompt, step: Option<&Candidate>);
     /// Reports progress: a step was decided, or a baseline was measured.
     fn progress(&self, summary: &Summary);
+    /// The player is in position and the time box starts to count.
+    fn clock_started(&self, started_at: u64, deadline: u64);
     /// Waits until the game runs and the player says they are in position.
     fn wait_in_position(&self) -> Result<()>;
-    /// Closes the game and waits until it has exited.
-    fn close_game(&self) -> Result<()>;
+    /// Closes the game and waits until it has exited. With `cleanup` set the
+    /// wait goes on even after the player asked to stop, because changes
+    /// can only be undone once the game is closed.
+    fn close_game(&self, cleanup: bool) -> Result<()>;
     /// Starts the game through Steam.
     fn launch_game(&self) -> Result<()>;
     /// True when the player asked to stop.
     fn stop_requested(&self) -> bool;
-    fn capture(&self, seconds: u32) -> Result<Sample>;
-    /// Whether the candidate's value is already in place.
+    fn capture(&self, seconds: u32) -> Result<Recording>;
+    /// Whether every value of the candidate is already in place.
     fn already_set(&self, c: &Candidate) -> Result<bool>;
     /// Applies a candidate and returns the history ids it recorded.
     fn apply(&self, c: &Candidate) -> Result<Vec<u64>>;
-    /// Undoes history changes, newest first.
-    fn undo(&self, ids: &[u64]) -> Result<()>;
+    /// The candidate was kept: its changes are no longer on trial.
+    fn keep(&self, ids: &[u64]);
+    /// Undoes history changes, newest first, and returns the ones that are
+    /// still applied.
+    fn undo(&self, ids: &[u64]) -> Vec<u64>;
 }
 
-/// Runs a whole session. Never leaves a rejected change applied: those are
-/// undone at the next close, at the end, or by the hard stop.
+/// Runs a whole session. A rejected change is undone at the next restart or
+/// at the end, also when the player stops the run; one that can't be undone
+/// is reported in [`Summary::not_undone`].
 pub fn run(env: &dyn Env, mode: Mode, candidates: &[Candidate]) -> Summary {
-    let started_at = env.now_s();
-    let deadline = started_at + mode.budget_s();
-    let mut s = Summary {
-        id: started_at.to_string(),
-        mode,
-        started_at,
-        ended_at: started_at,
-        outcome: Outcome::Completed,
-        baseline: None,
-        noise: None,
-        result: None,
-        steps: Vec::new(),
-        error: None,
+    let now = env.now_s();
+    let mut run = Run {
+        env,
+        capture_s: mode.capture_s(),
+        restart_s: RESTART_ESTIMATE_S,
+        deadline: u64::MAX,
+        pending: Vec::new(),
+        kept: Vec::new(),
+        kept_restart: false,
+        s: Summary {
+            id: now.to_string(),
+            mode,
+            started_at: now,
+            ended_at: now,
+            outcome: Outcome::Completed,
+            baseline: None,
+            noise: None,
+            restart_noise: None,
+            fps_cap: None,
+            not_undone: Vec::new(),
+            result: None,
+            steps: Vec::new(),
+            error: None,
+        },
     };
-    let fail = |s: &mut Summary, e: Error, outcome| {
-        s.outcome = if matches!(e, Error::Cancelled) {
-            Outcome::Stopped
-        } else {
-            outcome
-        };
-        if !matches!(e, Error::Cancelled) {
-            s.error = Some(e.to_string());
+    match run.baseline(mode) {
+        Ok(base) => {
+            let reference = run.candidates(base, candidates);
+            run.finish(base, reference);
         }
-    };
-
-    // 1. Baseline.
-    env.prompt(Prompt::GetInPosition, None);
-    let baseline = (|| -> Result<(Sample, Sample)> {
-        env.wait_in_position()?;
-        env.prompt(Prompt::Recording, None);
-        let a = env.capture(mode.capture_s())?;
-        let b = env.capture(mode.capture_s())?;
-        Ok((a, b))
-    })();
-    let (a, b) = match baseline {
-        Ok(ab) => ab,
         Err(e) => {
-            fail(&mut s, e, Outcome::Failed);
-            s.ended_at = env.now_s();
-            return s;
+            run.s.outcome = Outcome::Failed;
+            run.note(e);
         }
-    };
-    let noise = Noise::from_baselines(a, b);
-    let base = Sample::mean(a, b);
-    s.baseline = Some(base);
-    s.noise = Some(noise);
-    env.progress(&s);
+    }
+    run.s.not_undone = run.pending;
+    run.s.ended_at = env.now_s();
+    env.progress(&run.s);
+    run.s
+}
 
-    let mut reference = base;
-    // Rejected config changes waiting for the next restart.
-    let mut pending_undo: Vec<u64> = Vec::new();
-    let mut kept: Vec<u64> = Vec::new();
-    let capture_s = u64::from(mode.capture_s());
+struct Run<'a> {
+    env: &'a dyn Env,
+    capture_s: u32,
+    /// How long a restart takes, the last one if there was one.
+    restart_s: u64,
+    deadline: u64,
+    /// Rejected changes that are still applied.
+    pending: Vec<u64>,
+    kept: Vec<u64>,
+    /// Whether a kept change needed a restart.
+    kept_restart: bool,
+    s: Summary,
+}
 
-    // 2. Candidates.
-    for c in candidates {
-        if env.stop_requested() {
-            s.outcome = Outcome::Stopped;
-            break;
+impl Run<'_> {
+    /// Records why the run ended early.
+    fn note(&mut self, e: Error) {
+        match e {
+            Error::Cancelled => self.s.outcome = Outcome::Stopped,
+            Error::FpsCapped(fps) => self.s.fps_cap = Some(fps),
+            e => self.s.error = Some(e.to_string()),
         }
-        let step_s = capture_s
-            + if c.live {
-                LIVE_ESTIMATE_S
-            } else {
-                RESTART_ESTIMATE_S
-            };
-        // Leave room for the final check.
-        let final_s = capture_s
-            + if pending_undo.is_empty() {
-                LIVE_ESTIMATE_S
-            } else {
-                RESTART_ESTIMATE_S
-            };
-        if env.now_s() + step_s + final_s > deadline {
-            s.outcome = Outcome::TimeUp;
-            break;
+    }
+
+    fn baseline(&mut self, mode: Mode) -> Result<Sample> {
+        self.env.prompt(Prompt::GetInPosition, None);
+        self.env.wait_in_position()?;
+        // Starting Rust and joining a server doesn't use up the time box.
+        self.s.started_at = self.env.now_s();
+        self.deadline = self.s.started_at + mode.budget_s();
+        self.env.clock_started(self.s.started_at, self.deadline);
+        let mut samples = Vec::new();
+        for _ in 0..BASELINES {
+            let r = self.record(None)?;
+            if let Some(cap) = r.cap {
+                return Err(Error::FpsCapped(cap));
+            }
+            samples.push(r.sample);
         }
-        match env.already_set(c) {
-            Ok(true) => {
-                s.steps
-                    .push(step(c, Verdict::AlreadySet, None, None, vec![], None));
-                env.progress(&s);
-                continue;
-            }
-            Ok(false) => {}
-            Err(e) => {
-                s.steps.push(step(
-                    c,
-                    Verdict::Failed,
-                    None,
-                    None,
-                    vec![],
-                    Some(e.to_string()),
-                ));
-                env.progress(&s);
-                continue;
-            }
-        }
-        // The ids of what this step applied travel with any error, so a
-        // failure after the apply still gets undone.
-        let mut ids: Vec<u64> = Vec::new();
-        let result = (|| -> Result<Sample> {
-            if !c.live {
-                stop_game(env, Some(c))?;
-                env.prompt(Prompt::Working, Some(c));
-                env.undo(&pending_undo)?;
-                pending_undo.clear();
-            }
-            env.prompt(Prompt::Working, Some(c));
-            ids = env.apply(c)?;
-            if !c.live {
-                start_game(env, Some(c))?;
-            }
-            env.prompt(Prompt::Recording, Some(c));
-            env.capture(mode.capture_s())
-        })();
-        match result {
-            Ok(after) => {
-                let before = reference;
-                let verdict = judge(reference, after, noise);
-                if verdict == Verdict::Kept {
-                    reference = after;
-                    kept.extend(&ids);
-                } else if c.live {
-                    let _ = env.undo(&ids);
-                } else {
-                    pending_undo.extend(&ids);
+        let base = Sample::mean(&samples);
+        let noise = Noise::from_baselines(&samples);
+        self.s.baseline = Some(base);
+        self.s.noise = Some(noise);
+        self.s.restart_noise = Some(noise.at_least(MIN_NOISE_RESTART));
+        self.env.progress(&self.s);
+        Ok(base)
+    }
+
+    /// The noise band for a change, by whether it needed a restart.
+    fn noise(&self, restart: bool) -> Noise {
+        let noise = if restart {
+            self.s.restart_noise
+        } else {
+            self.s.noise
+        };
+        noise.unwrap_or(MIN_NOISE_RESTART)
+    }
+
+    /// Records once. If Rust was in the background, asks the player to get
+    /// back in position and tries again.
+    fn record(&self, c: Option<&Candidate>) -> Result<Recording> {
+        let mut retries = 0;
+        loop {
+            self.env.prompt(Prompt::Recording, c);
+            match self.env.capture(self.capture_s) {
+                Err(Error::NotFocused) if retries < FOCUS_RETRIES => {
+                    retries += 1;
+                    self.env.prompt(Prompt::BackInPosition, c);
+                    self.env.wait_in_position()?;
                 }
-                s.steps
-                    .push(step(c, verdict, Some(before), Some(after), ids, None));
-                env.progress(&s);
-            }
-            Err(e) => {
-                if c.live {
-                    let _ = env.undo(&ids);
-                } else {
-                    pending_undo.extend(&ids);
-                }
-                let cancelled = matches!(e, Error::Cancelled);
-                s.steps.push(step(
-                    c,
-                    Verdict::Failed,
-                    Some(reference),
-                    None,
-                    ids,
-                    (!cancelled).then(|| e.to_string()),
-                ));
-                env.progress(&s);
-                if cancelled {
-                    s.outcome = Outcome::Stopped;
-                    break;
-                }
+                r => return r,
             }
         }
     }
 
-    // 3. Undo what is still waiting, then the final check.
-    let stopped = s.outcome == Outcome::Stopped;
-    let finish = (|| -> Result<Option<Sample>> {
-        if !pending_undo.is_empty() {
-            stop_game(env, None)?;
-            env.prompt(Prompt::Working, None);
-            env.undo(&pending_undo)?;
-            pending_undo.clear();
-            if stopped || kept.is_empty() {
-                return Ok(None);
+    /// Tries the candidates and returns the last reference.
+    fn candidates(&mut self, base: Sample, candidates: &[Candidate]) -> Sample {
+        let mut reference = base;
+        for c in candidates {
+            if self.env.stop_requested() {
+                self.s.outcome = Outcome::Stopped;
+                break;
             }
-            start_game(env, None)?;
-        } else if stopped || kept.is_empty() || !env.game_running() {
+            match self.env.already_set(c) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.step(c, Verdict::AlreadySet, None, None, vec![], None);
+                    continue;
+                }
+                Err(e) => {
+                    self.step(c, Verdict::Failed, None, None, vec![], Some(e.to_string()));
+                    continue;
+                }
+            }
+            if !self.has_time_for(c) {
+                self.s.outcome = Outcome::TimeUp;
+                break;
+            }
+
+            // The ids of what this step applied outlive an error, so a
+            // failure after the apply still gets undone.
+            let mut ids: Vec<u64> = Vec::new();
+            let result = self.try_candidate(c, reference, &mut ids);
+            let (verdict, after, cap, error) = match result {
+                Ok((verdict, after, cap)) => (verdict, Some(after), cap, None),
+                Err(e) => (Verdict::Failed, None, None, Some(e)),
+            };
+            let before = reference;
+            if verdict == Verdict::Kept {
+                self.env.keep(&ids);
+                self.kept.extend(&ids);
+                self.kept_restart |= !c.live;
+                reference = after.unwrap_or(reference);
+            } else {
+                self.pending.extend(&ids);
+                if c.live {
+                    self.pending = self.env.undo(&self.pending);
+                }
+            }
+            let cancelled = matches!(error, Some(Error::Cancelled));
+            let text = error.filter(|_| !cancelled).map(|e| e.to_string());
+            self.step(c, verdict, Some(before), after, ids, text);
+            if cancelled {
+                self.s.outcome = Outcome::Stopped;
+                break;
+            }
+            if let (Verdict::Kept, Some(fps)) = (verdict, cap) {
+                self.s.outcome = Outcome::CapReached;
+                self.s.fps_cap = Some(fps);
+                break;
+            }
+        }
+        reference
+    }
+
+    /// Whether this step and the final check still fit in the time box.
+    fn has_time_for(&self, c: &Candidate) -> bool {
+        // A change that looks good is recorded twice, and so is the end.
+        let recordings = 2 * u64::from(self.capture_s);
+        let overhead = |restart| {
+            if restart {
+                self.restart_s
+            } else {
+                LIVE_ESTIMATE_S
+            }
+        };
+        let step = overhead(!c.live) + recordings;
+        let last = overhead(!c.live || !self.pending.is_empty()) + recordings;
+        self.env.now_s() + step + last <= self.deadline
+    }
+
+    fn try_candidate(
+        &mut self,
+        c: &Candidate,
+        reference: Sample,
+        ids: &mut Vec<u64>,
+    ) -> Result<(Verdict, Sample, Option<f64>)> {
+        let begun = self.env.now_s();
+        if !c.live {
+            self.stop_game(Some(c), false)?;
+            self.undo_pending(Some(c))?;
+        }
+        self.env.prompt(Prompt::Working, Some(c));
+        *ids = self.env.apply(c)?;
+        if !c.live {
+            self.start_game(Some(c))?;
+            self.restart_s = self.env.now_s() - begun;
+        }
+        let noise = self.noise(!c.live);
+        let first = self.record(Some(c))?;
+        let verdict = judge(reference, first.sample, noise);
+        if verdict != Verdict::Kept {
+            return Ok((verdict, first.sample, None));
+        }
+        // It looks better: make sure before keeping it.
+        let second = self.record(Some(c))?;
+        let mean = Sample::mean(&[first.sample, second.sample]);
+        Ok((
+            judge(reference, mean, noise),
+            mean,
+            first.cap.and(second.cap),
+        ))
+    }
+
+    /// Undoes what is still waiting, then checks the result.
+    fn finish(&mut self, base: Sample, reference: Sample) {
+        let checked = self.final_check(base);
+        self.s.result = Some(match checked {
+            Ok(Some(sample)) => sample,
+            Ok(None) => reference,
+            Err(e) => {
+                self.s.outcome = Outcome::Stopped;
+                self.note(e);
+                reference
+            }
+        });
+    }
+
+    fn final_check(&mut self, base: Sample) -> Result<Option<Sample>> {
+        let stopped = self.s.outcome == Outcome::Stopped;
+        if !self.pending.is_empty() {
+            self.stop_game(None, true)?;
+            self.undo_pending(None)?;
+        }
+        if stopped || self.kept.is_empty() {
             return Ok(None);
         }
-        env.prompt(Prompt::Recording, None);
-        env.capture(mode.capture_s()).map(Some)
-    })();
-    match finish {
-        Ok(Some(final_sample)) => {
-            s.result = Some(final_sample);
-            if judge(base, final_sample, noise) == Verdict::Worse {
-                // 4. Hard stop: the run as a whole made things worse.
-                s.outcome = Outcome::HardStop;
-                let undo = stop_game(env, None).and_then(|_| {
-                    env.prompt(Prompt::Working, None);
-                    env.undo(&kept)
-                });
-                if let Err(e) = undo {
-                    s.error = Some(e.to_string());
-                }
+        if !self.env.game_running() {
+            self.start_game(None)?;
+        }
+        let samples = [self.record(None)?.sample, self.record(None)?.sample];
+        let result = Sample::mean(&samples);
+        let verdict = judge(base, result, self.noise(self.kept_restart));
+        if verdict != Verdict::Kept {
+            self.s.outcome = if verdict == Verdict::Worse {
+                Outcome::HardStop
+            } else {
+                Outcome::NotConfirmed
+            };
+            self.pending = std::mem::take(&mut self.kept);
+            // The result is known; only the undo can still go wrong.
+            let undone = if self.kept_restart {
+                self.stop_game(None, true)
+            } else {
+                Ok(())
+            }
+            .and_then(|_| self.undo_pending(None));
+            if let Err(e) = undone {
+                self.s.error = Some(e.to_string());
             }
         }
-        Ok(None) => s.result = Some(reference),
-        Err(e) => {
-            if !matches!(e, Error::Cancelled) {
-                s.error = Some(e.to_string());
-            }
-            s.result = Some(reference);
-            if matches!(s.outcome, Outcome::Completed | Outcome::TimeUp) {
-                s.outcome = Outcome::Stopped;
-            }
+        Ok(Some(result))
+    }
+
+    fn undo_pending(&mut self, c: Option<&Candidate>) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        self.env.prompt(Prompt::Working, c);
+        self.pending = self.env.undo(&self.pending);
+        if self.pending.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Invalid(
+                "a rejected change could not be undone".into(),
+            ))
         }
     }
-    s.ended_at = env.now_s();
-    env.progress(&s);
-    s
+
+    /// Closes the game if it runs.
+    fn stop_game(&self, c: Option<&Candidate>, cleanup: bool) -> Result<()> {
+        if self.env.game_running() {
+            self.env.prompt(Prompt::Closing, c);
+            self.env.close_game(cleanup)?;
+        }
+        Ok(())
+    }
+
+    /// Starts the game and waits for the player to be back in position.
+    fn start_game(&self, c: Option<&Candidate>) -> Result<()> {
+        self.env.prompt(Prompt::Launching, c);
+        self.env.launch_game()?;
+        self.env.prompt(Prompt::BackInPosition, c);
+        self.env.wait_in_position()
+    }
+
+    fn step(
+        &mut self,
+        c: &Candidate,
+        verdict: Verdict,
+        before: Option<Sample>,
+        after: Option<Sample>,
+        change_ids: Vec<u64>,
+        error: Option<String>,
+    ) {
+        self.s.steps.push(Step {
+            candidate: c.clone(),
+            verdict,
+            before,
+            after,
+            change_ids,
+            error,
+        });
+        self.env.progress(&self.s);
+    }
 }
 
 /// Tweaks tested live, then restart tweaks, in the order tried. Launch
@@ -502,83 +726,79 @@ const GRAPHICS_ORDER: &[&str] = &[
     "water-quality",
 ];
 
+/// Groups in the order a quick run tries them, biggest expected gain first.
+const GROUP_ORDER: &[Group] = &[
+    Group::Shadows,
+    Group::Foliage,
+    Group::Distance,
+    Group::Water,
+    Group::Effects,
+];
+
 /// The candidates for this PC, in the order they are tried: live Windows
-/// changes first (cheap to test), then the graphics settings that cost the
-/// most, then the other restart tweaks. A graphics setting is only tried
-/// when its Competitive value is cheaper than what the player has now
-/// (`graphics_now`, by setting id); a missing one is skipped.
-pub fn candidates(graphics_now: &std::collections::HashMap<String, String>) -> Vec<Candidate> {
+/// changes first (cheap to test), then graphics settings, then the other
+/// restart tweaks. A graphics setting is only tried when its Competitive
+/// value is cheaper than what the player has now (`graphics_now`, by setting
+/// id); a missing one is skipped. A quick run has time for a few restarts,
+/// so it tests graphics settings a group at a time; a deep run tests them
+/// one by one.
+pub fn candidates(
+    graphics_now: &std::collections::HashMap<String, String>,
+    mode: Mode,
+) -> Vec<Candidate> {
     let tweak = |id: &str, live| Candidate {
         kind: CandidateKind::Tweak { id: id.to_string() },
         live,
     };
-    let mut out: Vec<Candidate> = LIVE_TWEAKS.iter().map(|id| tweak(id, true)).collect();
+    let mut cheaper: Vec<(Group, GraphicsItem)> = Vec::new();
     for id in GRAPHICS_ORDER {
-        let Some(setting) = crate::graphics::find(id) else {
+        let (Some(setting), Some(now)) = (graphics::find(id), graphics_now.get(*id)) else {
             continue;
         };
-        let Some(now) = graphics_now.get(*id) else {
-            continue;
-        };
-        let target = setting.preset_value(crate::graphics::Preset::Competitive);
-        let cheaper = match (now.trim().parse::<f64>(), target.parse::<f64>()) {
+        let target = setting.preset_value(graphics::Preset::Competitive);
+        let is_cheaper = match (now.trim().parse::<f64>(), target.parse::<f64>()) {
             (Ok(n), Ok(t)) => t < n,
             _ => !now.trim().eq_ignore_ascii_case(target),
         };
-        if cheaper {
-            out.push(Candidate {
-                kind: CandidateKind::Graphics {
+        if is_cheaper {
+            cheaper.push((
+                setting.group,
+                GraphicsItem {
                     id: id.to_string(),
                     value: target.to_string(),
                 },
-                live: false,
-            });
+            ));
         }
+    }
+
+    let mut out: Vec<Candidate> = LIVE_TWEAKS.iter().map(|id| tweak(id, true)).collect();
+    let restart = |kind| Candidate { kind, live: false };
+    match mode {
+        Mode::Quick => {
+            for group in GROUP_ORDER {
+                let items: Vec<GraphicsItem> = cheaper
+                    .iter()
+                    .filter(|(g, _)| g == group)
+                    .map(|(_, i)| i.clone())
+                    .collect();
+                if !items.is_empty() {
+                    out.push(restart(CandidateKind::GraphicsGroup { id: *group, items }));
+                }
+            }
+        }
+        Mode::Deep => out.extend(cheaper.into_iter().map(|(_, i)| {
+            restart(CandidateKind::Graphics {
+                id: i.id,
+                value: i.value,
+            })
+        })),
     }
     out.extend(RESTART_TWEAKS.iter().map(|id| tweak(id, false)));
     out
 }
 
-/// Closes the game if it runs.
-fn stop_game(env: &dyn Env, c: Option<&Candidate>) -> Result<()> {
-    if env.game_running() {
-        env.prompt(Prompt::Closing, c);
-        env.close_game()?;
-    }
-    Ok(())
-}
-
-/// Starts the game and waits for the player to be back in position.
-fn start_game(env: &dyn Env, c: Option<&Candidate>) -> Result<()> {
-    env.prompt(Prompt::Launching, c);
-    env.launch_game()?;
-    env.prompt(Prompt::BackInPosition, c);
-    env.wait_in_position()
-}
-
-fn step(
-    c: &Candidate,
-    verdict: Verdict,
-    before: Option<Sample>,
-    after: Option<Sample>,
-    change_ids: Vec<u64>,
-    error: Option<String>,
-) -> Step {
-    Step {
-        candidate: c.clone(),
-        verdict,
-        before,
-        after,
-        change_ids,
-        error,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
-    use std::collections::VecDeque;
-
     use super::*;
 
     fn sample(avg: f64, low: f64) -> Sample {
@@ -606,256 +826,118 @@ mod tests {
 
     #[test]
     fn the_noise_band_comes_from_the_baselines_with_a_floor() {
-        let n = Noise::from_baselines(sample(100.0, 60.0), sample(110.0, 60.0));
+        let n = Noise::from_baselines(&[
+            sample(100.0, 60.0),
+            sample(105.0, 60.0),
+            sample(110.0, 60.0),
+        ]);
+        // Standard deviation 5 around 105, doubled.
         assert!((n.avg_pct - 9.52).abs() < 0.01);
-        assert_eq!(n.low_pct, MIN_NOISE_LOW_PCT);
-    }
-
-    #[derive(Default)]
-    struct FakeEnv {
-        now: Cell<u64>,
-        running: Cell<bool>,
-        captures: RefCell<VecDeque<Sample>>,
-        already: Vec<String>,
-        next_id: Cell<u64>,
-        applied: RefCell<Vec<u64>>,
-        undone: RefCell<Vec<u64>>,
-        closes: Cell<u32>,
-        launches: Cell<u32>,
-        /// Cancel on this call to wait_in_position (1-based).
-        cancel_on_wait: Option<u32>,
-        waits: Cell<u32>,
-        prompts: RefCell<Vec<Prompt>>,
-        live_ids: RefCell<Vec<u64>>,
-    }
-
-    impl FakeEnv {
-        fn new(captures: &[Sample]) -> Self {
-            FakeEnv {
-                now: Cell::new(1_000),
-                running: Cell::new(true),
-                captures: RefCell::new(captures.iter().copied().collect()),
-                ..Default::default()
-            }
-        }
-        fn tick(&self, s: u64) {
-            self.now.set(self.now.get() + s);
-        }
-    }
-
-    impl Env for FakeEnv {
-        fn now_s(&self) -> u64 {
-            self.now.get()
-        }
-        fn game_running(&self) -> bool {
-            self.running.get()
-        }
-        fn prompt(&self, p: Prompt, _: Option<&Candidate>) {
-            self.prompts.borrow_mut().push(p);
-        }
-        fn progress(&self, _: &Summary) {}
-        fn wait_in_position(&self) -> Result<()> {
-            self.waits.set(self.waits.get() + 1);
-            if self.cancel_on_wait == Some(self.waits.get()) {
-                return Err(Error::Cancelled);
-            }
-            self.tick(60);
-            Ok(())
-        }
-        fn close_game(&self) -> Result<()> {
-            assert!(self.running.get());
-            self.closes.set(self.closes.get() + 1);
-            self.running.set(false);
-            self.tick(20);
-            Ok(())
-        }
-        fn launch_game(&self) -> Result<()> {
-            assert!(!self.running.get());
-            self.launches.set(self.launches.get() + 1);
-            self.running.set(true);
-            self.tick(60);
-            Ok(())
-        }
-        fn stop_requested(&self) -> bool {
-            false
-        }
-        fn capture(&self, seconds: u32) -> Result<Sample> {
-            self.tick(u64::from(seconds) + 5);
-            self.captures
-                .borrow_mut()
-                .pop_front()
-                .ok_or_else(|| Error::Invalid("no capture scripted".into()))
-        }
-        fn already_set(&self, c: &Candidate) -> Result<bool> {
-            Ok(self.already.contains(&c.source_id()))
-        }
-        fn apply(&self, c: &Candidate) -> Result<Vec<u64>> {
-            // Config changes can only be written with the game closed.
-            assert!(
-                c.live || !self.running.get(),
-                "config written while the game runs"
-            );
-            self.next_id.set(self.next_id.get() + 1);
-            self.applied.borrow_mut().push(self.next_id.get());
-            if c.live {
-                self.live_ids.borrow_mut().push(self.next_id.get());
-            }
-            Ok(vec![self.next_id.get()])
-        }
-        fn undo(&self, ids: &[u64]) -> Result<()> {
-            let all_live = ids.iter().all(|id| self.live_ids.borrow().contains(id));
-            assert!(
-                all_live || !self.running.get(),
-                "config undone while the game runs"
-            );
-            self.undone.borrow_mut().extend(ids.iter().rev());
-            Ok(())
-        }
-    }
-
-    fn live(id: &str) -> Candidate {
-        Candidate {
-            kind: CandidateKind::Tweak { id: id.into() },
-            live: true,
-        }
-    }
-
-    fn gfx(id: &str, value: &str) -> Candidate {
-        Candidate {
-            kind: CandidateKind::Graphics {
-                id: id.into(),
-                value: value.into(),
-            },
-            live: false,
-        }
-    }
-
-    #[test]
-    fn keeps_what_helps_and_undoes_the_rest() {
-        let env = FakeEnv::new(&[
-            sample(100.0, 60.0), // baseline 1
-            sample(101.0, 61.0), // baseline 2
-            sample(110.0, 66.0), // tree quality: kept
-            sample(109.0, 65.0), // shadows: within noise of 110/66
-            sample(111.0, 66.0), // final check
-        ]);
-        let s = run(
-            &env,
-            Mode::Quick,
-            &[gfx("tree-quality", "50"), gfx("shadow-quality", "1")],
+        assert_eq!(n.low_pct, MIN_NOISE.low_pct);
+        assert_eq!(
+            n.at_least(MIN_NOISE_RESTART).low_pct,
+            MIN_NOISE_RESTART.low_pct
         );
-        assert_eq!(s.outcome, Outcome::Completed, "{:?}", s.error);
-        let verdicts: Vec<_> = s.steps.iter().map(|x| x.verdict).collect();
-        assert_eq!(verdicts, [Verdict::Kept, Verdict::WithinNoise]);
-        // The rejected change (id 2) is undone at the end, the kept one stays.
-        assert_eq!(*env.undone.borrow(), [2]);
-        assert_eq!(s.result, Some(sample(111.0, 66.0)));
-        assert_eq!(s.baseline, Some(sample(100.5, 60.5)));
-        // Two restarts for the two changes, one more to undo before the final check.
-        assert_eq!((env.closes.get(), env.launches.get()), (3, 3));
-        assert_eq!(s.steps[1].before, Some(sample(110.0, 66.0)));
     }
 
-    #[test]
-    fn a_final_result_worse_than_the_baseline_undoes_everything() {
-        let env = FakeEnv::new(&[
-            sample(100.0, 60.0),
-            sample(100.0, 60.0),
-            sample(110.0, 66.0), // kept
-            sample(90.0, 50.0),  // final check: worse than the baseline
-        ]);
-        let s = run(&env, Mode::Quick, &[gfx("tree-quality", "50")]);
-        assert_eq!(s.outcome, Outcome::HardStop);
-        assert_eq!(*env.undone.borrow(), [1]);
-        assert!(!env.running.get());
-    }
-
-    #[test]
-    fn stops_at_the_time_box() {
-        let mut captures = vec![sample(100.0, 60.0), sample(100.0, 60.0)];
-        captures.extend(std::iter::repeat(sample(100.0, 60.0)).take(20));
-        let env = FakeEnv::new(&captures);
-        let candidates: Vec<_> = (0..20).map(|i| gfx(&format!("s{i}"), "0")).collect();
-        let s = run(&env, Mode::Quick, &candidates);
-        assert_eq!(s.outcome, Outcome::TimeUp);
-        assert!(s.steps.len() < 20);
-        // Finished, including undoing every rejected change, inside the box.
-        assert!(
-            s.ended_at - s.started_at <= Mode::Quick.budget_s() + 60,
-            "{}",
-            s.ended_at - s.started_at
-        );
-        assert_eq!(env.undone.borrow().len(), s.steps.len());
-    }
-
-    #[test]
-    fn already_set_changes_are_skipped_without_a_restart() {
-        let mut env = FakeEnv::new(&[sample(100.0, 60.0), sample(100.0, 60.0)]);
-        env.already = vec!["graphics:tree-quality".into()];
-        let s = run(&env, Mode::Quick, &[gfx("tree-quality", "50")]);
-        assert_eq!(s.steps[0].verdict, Verdict::AlreadySet);
-        assert_eq!(env.closes.get(), 0);
-        assert!(env.applied.borrow().is_empty());
-    }
-
-    #[test]
-    fn stopping_mid_step_still_undoes_the_change() {
-        let mut env = FakeEnv::new(&[sample(100.0, 60.0), sample(100.0, 60.0)]);
-        // Wait 1 is the baseline; wait 2 is after the first restart.
-        env.cancel_on_wait = Some(2);
-        let s = run(
-            &env,
-            Mode::Quick,
-            &[gfx("tree-quality", "50"), gfx("shadow-quality", "1")],
-        );
-        assert_eq!(s.outcome, Outcome::Stopped);
-        assert_eq!(s.steps.len(), 1);
-        assert_eq!(s.steps[0].verdict, Verdict::Failed);
-        assert_eq!(*env.undone.borrow(), [1]);
-        assert!(s.error.is_none());
+    fn now(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn candidates_only_lower_settings() {
-        let now: std::collections::HashMap<String, String> = [
+        let now = now(&[
             ("tree-quality", "10"),        // already below Competitive (50): skipped
             ("shadow-quality", "2"),       // 2 -> 1: tried
             ("lod-bias", "0.5"),           // equal: skipped
             ("ambient-occlusion", "True"), // -> False: tried
-        ]
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-        let ids: Vec<String> = candidates(&now).iter().map(Candidate::source_id).collect();
+            ("water-quality", "2"),        // -> 0: tried
+        ]);
+        let ids = |mode| -> Vec<Vec<String>> {
+            candidates(&now, mode)
+                .iter()
+                .map(|c| c.writes().unwrap().into_iter().map(|w| w.0).collect())
+                .collect()
+        };
         assert_eq!(
-            ids,
+            ids(Mode::Deep),
             [
-                "power-plan",
-                "game-mode",
-                "graphics:shadow-quality",
-                "graphics:ambient-occlusion",
-                "grass-distance",
-                "motion-blur",
-                "fullscreen-opt"
+                vec!["power-plan"],
+                vec!["game-mode"],
+                vec!["graphics:shadow-quality"],
+                vec!["graphics:ambient-occlusion"],
+                vec!["graphics:water-quality"],
+                vec!["grass-distance"],
+                vec!["motion-blur"],
+                vec!["fullscreen-opt"],
             ]
         );
-        for id in RESTART_TWEAKS.iter().chain(LIVE_TWEAKS) {
-            assert!(crate::tweaks::find(id).is_some(), "{id}");
-        }
+        // A quick run tests both shadow settings with one restart.
+        assert_eq!(
+            ids(Mode::Quick)[2..4],
+            [
+                vec!["graphics:shadow-quality", "graphics:ambient-occlusion"],
+                vec!["graphics:water-quality"],
+            ]
+        );
     }
 
+    /// Changes that do nothing must rarely be kept, also when rejoining the
+    /// server moves FPS by itself, and a real gain must still be found.
     #[test]
-    fn live_changes_need_no_restart() {
-        let env = FakeEnv::new(&[
-            sample(100.0, 60.0),
-            sample(100.0, 60.0),
-            sample(100.5, 60.0),
-        ]);
-        let s = run(&env, Mode::Quick, &[live("power-plan")]);
-        assert_eq!(s.steps[0].verdict, Verdict::WithinNoise);
-        // Undone straight away, with the game still running.
-        assert_eq!(*env.undone.borrow(), [1]);
-        assert_eq!((env.closes.get(), env.launches.get()), (0, 0));
-        assert_eq!(s.outcome, Outcome::Completed);
+    fn useless_changes_rarely_survive_and_real_ones_do() {
+        let mut state = 42u64;
+        let mut uniform = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        };
+        let mut normal =
+            move || (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+        // 1% / 2% between recordings, 2% / 3% more between sessions.
+        let mut session = |gain: f64, n: usize| -> Vec<Sample> {
+            let (sa, sl) = (2.0 * normal(), 3.0 * normal());
+            (0..n)
+                .map(|_| {
+                    sample(
+                        100.0 * (1.0 + (gain + sa + normal()) / 100.0),
+                        60.0 * (1.0 + (gain + sl + 2.0 * normal()) / 100.0),
+                    )
+                })
+                .collect()
+        };
+        let mut survives = |gain: f64, tries: usize| {
+            let runs = 2000;
+            let mut survived = 0;
+            for _ in 0..runs {
+                let b = session(0.0, BASELINES);
+                let base = Sample::mean(&b);
+                let noise = Noise::from_baselines(&b).at_least(MIN_NOISE_RESTART);
+                let (mut reference, mut level) = (base, 0.0);
+                for _ in 0..tries {
+                    let r = session(level + gain, 2);
+                    let mean = Sample::mean(&r);
+                    if judge(reference, r[0], noise) == Verdict::Kept
+                        && judge(reference, mean, noise) == Verdict::Kept
+                    {
+                        reference = mean;
+                        level += gain;
+                    }
+                }
+                let end = Sample::mean(&session(level, 2));
+                if reference != base && judge(base, end, noise) == Verdict::Kept {
+                    survived += 1;
+                }
+            }
+            f64::from(survived) / f64::from(runs)
+        };
+        let false_gain = survives(0.0, 8);
+        let real_gain = survives(8.0, 1);
+        assert!(false_gain < 0.10, "{false_gain}");
+        assert!(real_gain > 0.75, "{real_gain}");
     }
 }

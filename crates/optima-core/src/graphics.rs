@@ -5,7 +5,7 @@
 //!
 //! Names and explanations live in the UI's translation files, by id.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
@@ -21,7 +21,7 @@ pub enum Control {
     Choice { options: &'static [&'static str] },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Group {
     Distance,

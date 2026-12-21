@@ -18,6 +18,7 @@ pub mod history;
 pub mod launch_options;
 pub mod optimize;
 pub mod scan;
+pub mod session;
 pub mod settings;
 pub mod store;
 pub mod system;

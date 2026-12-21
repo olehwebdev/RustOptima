@@ -6,7 +6,7 @@ use optima_core::capture::{self, Report, ReportStore};
 use optima_core::config_file::ConfigFile;
 use optima_core::graphics::{self, GraphicsSetting};
 use optima_core::health::{self, Check};
-use optima_core::history::{Change, History, TargetKind};
+use optima_core::history::{Change, History, TargetKind, UndoReport};
 use optima_core::scan::{self, PcScan};
 use optima_core::settings::Settings;
 use optima_core::system::SystemInfo;
@@ -15,7 +15,7 @@ use optima_core::{game, system, tweaks, Error, Result};
 use serde::Serialize;
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{AppState, StartupNotice};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +89,7 @@ pub async fn run_benchmark(
             "start Rust and join a server first; the benchmark measures the running game".into(),
         ));
     }
+    let guard = state.activity.begin()?;
     let seconds = seconds.clamp(10, MAX_CAPTURE_S);
     let presentmon = presentmon_path()?;
     let data_dir = state.data_dir.clone();
@@ -97,6 +98,7 @@ pub async fn run_benchmark(
         .and_then(|i| ConfigFile::load(&game::client_cfg(&i)).ok());
     let caps = capture::known_caps(cfg.as_ref(), display_hz);
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
         let report = capture::run(&presentmon, seconds, &data_dir.join("captures"), &caps)?;
         ReportStore {
             dir: data_dir.join("benchmarks"),
@@ -140,6 +142,7 @@ pub fn tweak_current_value(state: State<'_, AppState>, id: String) -> Result<Opt
 #[tauri::command]
 pub fn apply_tweak(state: State<'_, AppState>, id: String) -> Result<Option<Change>> {
     let tweak = tweaks::find(&id).ok_or(Error::UnknownTweak(id))?;
+    let _guard = state.activity.begin()?;
     let targets = state.targets();
     let running = game::is_game_running();
     state
@@ -151,16 +154,24 @@ pub fn apply_tweak(state: State<'_, AppState>, id: String) -> Result<Option<Chan
 
 #[tauri::command]
 pub fn undo_change(state: State<'_, AppState>, id: u64) -> Result<Change> {
+    let _guard = state.activity.begin()?;
     let targets = state.targets();
     let running = game::is_game_running();
     state.history.lock().unwrap().undo(id, &targets, running)
 }
 
 #[tauri::command]
-pub fn undo_all(state: State<'_, AppState>) -> Result<Vec<Change>> {
+pub fn undo_all(state: State<'_, AppState>) -> Result<UndoReport> {
+    let _guard = state.activity.begin()?;
     let targets = state.targets();
     let running = game::is_game_running();
-    state.history.lock().unwrap().undo_all(&targets, running)
+    Ok(state.history.lock().unwrap().undo_all(&targets, running))
+}
+
+/// Anything the player should know about how the app started.
+#[tauri::command]
+pub fn startup_notice(state: State<'_, AppState>) -> StartupNotice {
+    state.notice.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -220,6 +231,7 @@ pub fn apply_graphics(
     // Same order every time, so the history reads in catalog order.
     let order: Vec<&str> = graphics::catalog().iter().map(|s| s.key).collect();
     batch.sort_by_key(|(_, _, key, _)| order.iter().position(|k| k == key));
+    let _guard = state.activity.begin()?;
     let targets = state.targets();
     let running = game::is_game_running();
     state
@@ -236,30 +248,24 @@ pub fn optimize_start(
     mode: optima_core::optimize::Mode,
     display_hz: Option<u32>,
 ) -> Result<()> {
-    crate::optimizer::Optimizer::start(app, mode, display_hz)
+    crate::optimizer::start(app, mode, display_hz)
 }
 
 #[tauri::command]
-pub fn optimize_status(state: State<'_, AppState>) -> crate::optimizer::Status {
-    state.optimizer.status.lock().unwrap().clone()
+pub fn optimize_status(state: State<'_, AppState>) -> optima_core::session::Status {
+    state.optimizer.status()
 }
 
 /// Asks the run to stop; it rolls back what it has not kept.
 #[tauri::command]
 pub fn optimize_stop(state: State<'_, AppState>) {
-    state
-        .optimizer
-        .stop
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    state.optimizer.stop();
 }
 
 /// Same as the hotkey: the player is in position.
 #[tauri::command]
 pub fn optimize_ready(state: State<'_, AppState>) {
-    state
-        .optimizer
-        .ready
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    state.optimizer.ready();
 }
 
 #[tauri::command]
