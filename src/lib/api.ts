@@ -75,6 +75,14 @@ export interface Report {
   low01Fps: number;
   stutters: number;
   cpuBoundPercent: number | null;
+  /** Missing in reports saved before these fields existed. */
+  gpuBoundPercent?: number | null;
+  /** Frames where neither CPU nor GPU was busy: a cap, V-Sync or throttling. */
+  waitingPercent?: number | null;
+  /** Set when the run was held at a fixed FPS. */
+  fpsCap?: number | null;
+  /** Seconds the game was not in the foreground while recording. */
+  unfocusedS?: number | null;
   frameTimesMs: number[];
 }
 
@@ -206,6 +214,10 @@ async function mock(cmd: string, args: Record<string, unknown> = {}): Promise<un
         low01Fps: r1(1000 / mean(sorted.slice(0, 6))),
         stutters: all.filter((f) => f > 50).length,
         cpuBoundPercent: 68,
+        gpuBoundPercent: 30,
+        waitingPercent: 2,
+        fpsCap: null,
+        unfocusedS: 0,
         frameTimesMs: frames,
       };
       mockReports.unshift(report);

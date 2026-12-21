@@ -14,6 +14,42 @@ pub fn is_game_running() -> bool {
     is_process_running(CLIENT_PROCESS)
 }
 
+/// Whether the game window is in the foreground. `None` where this can't
+/// be checked (not on Windows, or no foreground window).
+pub fn game_has_focus() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use sysinfo::{Pid, ProcessesToUpdate};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        // SAFETY: plain Win32 calls; `pid` is a valid out pointer.
+        let pid = unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            pid
+        };
+        let pid = Pid::from_u32(pid);
+        let mut sys = System::new_with_specifics(
+            RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+        )
+        .ok()?;
+        sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        Some(
+            sys.process(pid)
+                .is_some_and(|p| p.name().eq_ignore_ascii_case(CLIENT_PROCESS)),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Steam rewrites its user config on exit, so launch options are only
 /// written while it is closed.
 pub fn is_steam_running() -> bool {
